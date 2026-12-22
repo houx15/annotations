@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
@@ -89,4 +90,34 @@ test("10 watch heartbeat and settle", async (t) => {
   assert.equal((await result).items.length, 1);
   assert.ok(Date.now() - start >= 2000 && Date.now() - start < 3000);
   assert.equal(read(file).watch, null);
+});
+
+test("answer accepts a JSON batch on stdin without creating an answers file", async (t) => {
+  const { file, ask } = setup(t);
+  await ask();
+  const result = execFileSync(
+    process.execPath,
+    [
+      path.resolve("annotations/bin/annotations.mjs"),
+      "answer",
+      file,
+      "-",
+      "--agent",
+      "Test Agent",
+    ],
+    {
+      cwd: path.dirname(file),
+      input: JSON.stringify([{ id: "Q1", text: "回答 $HOME" }]),
+      encoding: "utf8",
+    },
+  );
+  assert.deepEqual(JSON.parse(result), { answered: ["Q1"], refused: [] });
+  const reply = read(file).items[0].thread.at(-1);
+  assert.equal(reply.agent, "Test Agent");
+  assert.equal(reply.text, "回答 $HOME");
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).sort(), [
+    "a.md",
+    "a.md.annotations.json",
+  ]);
+  assert.equal(fs.readFileSync(file, "utf8"), "Hello world");
 });

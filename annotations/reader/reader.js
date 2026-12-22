@@ -229,6 +229,7 @@ function surfaceEvent(m) {
   }
   if (m.kind === "focus" && /^[QHE]\d+$/.test(m.id)) focusNote(m.id);
   if (m.kind === "select") {
+    if (data.documentType === "markdown" && data.export) return;
     const mapped = frame ? frameMap?.(m.anchor, "screen", "source") : m.anchor;
     if (
       !mapped ||
@@ -843,7 +844,24 @@ async function load() {
         t(s, ["待回答", "已回答", "已解决"][i]),
     )
     .join(" · ");
+  const exported = data.documentType === "markdown" && !!data.export;
+  $("exported").hidden = !exported;
+  margin.classList.toggle("readonly", exported);
+  if (exported) {
+    if (!pop.hidden) closePop();
+    $("exported").textContent =
+      data.documentHash === data.export.digest
+        ? t(
+            "Exported. Markup is hidden. Choose Clean file to resume annotating.",
+            "已隐藏导出标记。点击“清除导出”可继续批注。",
+          )
+        : t(
+            "The file changed after export. Check the markup and backup before cleaning.",
+            "导出后文件有改动。请先核对导出标记和备份，再清除导出。",
+          );
+  }
   $("clean").hidden = !data.export;
+  $("export").hidden = exported;
   $("export").disabled = !!data.export;
   watch();
   cards();

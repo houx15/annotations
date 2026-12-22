@@ -41,18 +41,21 @@ button.primary:hover,
 #export:hover {
   background: #365346;
 }
+.toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
 header {
   height: 74px;
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 0 3vw;
-  position: sticky;
-  top: 0;
-  z-index: 5;
   background: #fff;
   border-bottom: 1px solid var(--line);
 }
+#exported,
 #blocked {
   padding: 4px 3vw;
   font-size: 13px;
@@ -61,6 +64,13 @@ header {
   background: #e8eee8;
   color: #40594e;
   border-bottom: 1px solid var(--line);
+}
+#exported {
+  padding-block: 8px;
+}
+#margin.readonly .card button,
+#margin.readonly .card textarea {
+  display: none;
 }
 #allowRemote {
   font-weight: 600;

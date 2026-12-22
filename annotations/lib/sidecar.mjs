@@ -57,6 +57,26 @@ export function refresh(data, source, doc) {
   }
   data.documentHash = digest;
 }
+// Export only inserts text. Reconstruct the original view from this exact
+// export, without interpreting user-written CriticMarkup or opening the backup.
+function beforeExport(source, patches) {
+  let original = "",
+    offset = 0;
+  for (const { pos, text } of patches) {
+    const start = pos + offset;
+    if (
+      !Number.isInteger(pos) ||
+      pos < original.length ||
+      typeof text !== "string" ||
+      !source.startsWith(text, start)
+    )
+      throw Error("Invalid export record");
+    original += source.slice(original.length + offset, start);
+    offset += text.length;
+  }
+  return original + source.slice(original.length + offset);
+}
+
 // All mutations are synchronous while holding the lock. Never commit a cached snapshot.
 export async function transaction(file, update, { readOnly = false } = {}) {
   typeOf(file);
@@ -76,13 +96,22 @@ export async function transaction(file, update, { readOnly = false } = {}) {
   try {
     const data = read(file),
       before = JSON.stringify(data),
-      source = fs.readFileSync(file, "utf8");
+      diskSource = fs.readFileSync(file, "utf8"),
+      digest = hash(diskSource);
+    let source = diskSource;
+    if (data.documentType === "markdown" && data.export?.digest === digest) {
+      source = beforeExport(diskSource, data.export.patches);
+      // v1.0.0 may have relocated these anchors against the inserted markup.
+      for (const item of data.items)
+        item.anchor = data.export.anchors[item.id] ?? item.anchor;
+      data.documentHash = digest;
+    }
     data.items = data.items.filter(
       (i) => !i.deleted || Date.now() - i.deleted < 10000,
     );
     let parsed;
     const doc = () => (parsed ??= extract(source, data.documentType));
-    if (data.documentHash !== hash(source))
+    if (data.documentHash !== digest)
       refresh(data, source, data.items.length ? doc() : undefined);
     else {
       // An unchanged source lets us record the original duplicate count for
@@ -101,7 +130,7 @@ export async function transaction(file, update, { readOnly = false } = {}) {
         if (count > 1) anchor.occurrences = count;
       }
     }
-    const result = update(data, source, doc);
+    const result = update(data, source, doc, diskSource);
     if (!readOnly && JSON.stringify(data) !== before)
       atomic(side(file), JSON.stringify(data, null, 2) + "\n");
     return result;

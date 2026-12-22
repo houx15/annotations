@@ -2,7 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
-import { transaction, change, answer } from "../../annotations/lib/sidecar.mjs";
+import {
+  transaction,
+  change,
+  answer,
+  list,
+} from "../../annotations/lib/sidecar.mjs";
 import { transfer } from "../../annotations/lib/export.mjs";
 for (const [ext, source] of [
   ["md", "A plain sample.\r\n"],
@@ -187,4 +192,43 @@ test("11 keep SVG and MathML intact and quote their labels in HTML threads", asy
   assert.match(out, /<blockquote>Delta<\/blockquote>/);
   await transfer(file, "clean");
   assert.equal(fs.readFileSync(file, "utf8"), source);
+});
+
+test("Markdown export keeps original anchors and context, including older exports", async (t) => {
+  const dir = fs.mkdtempSync(os.tmpdir() + "/export-");
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const file = dir + "/report.md";
+  const source = "# Weekly visits\n\n较试点前增长 25%。\n\n`{==literal==}`\n";
+  fs.writeFileSync(file, source);
+  await transaction(file, (data, _, doc) => {
+    const start = doc().plain.indexOf("较试点前增长");
+    for (const action of ["ask", "highlight"])
+      change(data, doc, {
+        action,
+        digest: data.documentHash,
+        start,
+        end: start + 9,
+        text: "为什么？",
+      });
+  });
+  await answer(file, [{ id: "Q1", text: "答案", detail: "详情" }], "Agent");
+  const original = await list(file, true);
+  await transfer(file, "export");
+  const exported = fs.readFileSync(file, "utf8");
+  assert.match(exported, /\{>>Q1/);
+  assert.deepEqual(await list(file, true), original);
+  await transaction(file, (data, view) => {
+    assert.equal(view, source);
+    // Simulate old sessions that saved orphaned anchors after exporting.
+    for (const item of data.items)
+      item.anchor = { ...item.anchor, state: "orphaned" };
+  });
+  assert.deepEqual(await list(file, true), original);
+  assert.equal(fs.readFileSync(file, "utf8"), exported);
+  fs.appendFileSync(file, "New line\n");
+  await transaction(file, (_, view) =>
+    assert.equal(view, exported + "New line\n"),
+  );
+  await transfer(file, "clean");
+  assert.equal(fs.readFileSync(file, "utf8"), source + "New line\n");
 });

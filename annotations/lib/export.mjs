@@ -270,7 +270,7 @@ function clean(source, backup, record) {
   return source;
 }
 export function transfer(file, action) {
-  return transaction(file, (data, source, doc) => {
+  return transaction(file, (data, source, doc, diskSource) => {
     const path = file + ".pre-export";
     let next;
     if (action === "export") {
@@ -285,13 +285,16 @@ export function transfer(file, action) {
       };
     } else {
       if (!data.export) throw Error("Nothing to clean");
-      next = clean(source, fs.readFileSync(path, "utf8"), data.export);
+      next = clean(diskSource, fs.readFileSync(path, "utf8"), data.export);
       for (const i of data.items)
         i.anchor = data.export.anchors[i.id] || i.anchor;
       delete data.export;
     }
-    refresh(data, next);
-    if (fs.readFileSync(file, "utf8") !== source)
+    // Markdown anchors refer to the unmarked view throughout the export.
+    if (data.documentType === "markdown" && data.export)
+      data.documentHash = data.export.digest;
+    else refresh(data, next);
+    if (fs.readFileSync(file, "utf8") !== diskSource)
       throw Error("File changed, try again");
     atomic(file, next);
     return { action, file, backup: path };

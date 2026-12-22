@@ -1,4 +1,4 @@
-export const version = "1.0.0";
+export const version = "1.0.1";
 export const commands = {
   open: [
     "<file|folder> [--no-browser] [--port N] [--host IP] [--remote] [--allow-unsafe-host]",
@@ -22,9 +22,9 @@ Keep every link private. Each grants read/write access to the entire listener.`,
     "--json  Print structured threads and passage context.\n--all   Include answered and resolved items, highlights and edits.",
   ],
   answer: [
-    "<file> <answers.json> [--agent NAME]",
+    "<file> <answers.json|-> [--agent NAME]",
     "Append replies and report answered and refused IDs as JSON.",
-    'Supply an array like [{"id":"Q1","text":"An answer"}].\nOptional fields are detail, sources and suggestion ({old,new}). Agent defaults to Agent.',
+    'Use - to read JSON from standard input.\nSupply an array like [{"id":"Q1","text":"An answer"}].\nOptional fields are detail, sources and suggestion ({old,new}). Agent defaults to Agent.',
   ],
   wait: [
     "<file> [--agent NAME] [--timeout S]",

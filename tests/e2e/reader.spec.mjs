@@ -797,3 +797,64 @@ test("Phone reading, scrolling a table and asking by touch", async ({
     fs.rmSync(dir, { recursive: true });
   }
 });
+
+test("CLI export preserves the open Markdown view and clean resumes annotation", async ({
+  page,
+  request,
+}) => {
+  const dir = fs.mkdtempSync(os.tmpdir() + "/export-");
+  const file = dir + "/report.md";
+  const source = "# 统计\n\n较试点前增长 25%。\n";
+  const run = async (cmd, ...args) =>
+    (
+      await promisify(execFile)(process.execPath, [cli, cmd, file, ...args])
+    ).stdout.trim();
+  try {
+    fs.writeFileSync(file, source);
+    const url = new URL(await run("open", "--port", port, "--no-browser"));
+    await page.addInitScript(() => {
+      localStorage.language = "zh";
+    });
+    await page.goto(url.href);
+    await expect(page.locator("article h1")).toBeVisible();
+    await select(page, page, "较试点前增长 25%");
+    await page.locator("#pop").getByText("提问").click();
+    await page.locator("#pop textarea").fill("怎么算的？");
+    await page.locator("#pop textarea").press("Enter");
+    await expect(page.locator("#Q1")).toBeVisible();
+    await select(page, page, "25%");
+    await page.locator("#pop").getByText("高亮").click();
+    await expect(page.locator("#H1")).toBeVisible();
+    await run("export");
+    const exported = fs.readFileSync(file, "utf8");
+    expect(exported).toContain("{>>Q1");
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      await expect(page.locator("#exported")).toContainText("清除导出");
+      await expect(page.locator("#export")).toBeHidden();
+      await expect(page.locator("article p")).toHaveText("较试点前增长 25%。");
+      await expect(page.locator("#margin h3")).toHaveCount(0);
+      await expect(page.locator("#Q1")).toContainText("怎么算的？");
+      await expect(page.locator("#H1")).toBeVisible();
+      await expect(page.locator("#margin button:visible")).toHaveCount(0);
+      await expect
+        .poll(() => page.evaluate(() => CSS.highlights.get("question")?.size))
+        .toBe(1);
+    }
+    const res = await request.post(url.origin + "/change" + url.search, {
+      headers: { Origin: url.origin, ...auth(url) },
+      data: { action: "delete", id: "Q1" },
+    });
+    expect(res.status()).toBe(400);
+    expect(fs.readFileSync(file, "utf8")).toBe(exported);
+    await page.locator("#clean").click();
+    await expect(page.locator("#exported")).toBeHidden();
+    await expect(page.locator("#export")).toBeVisible();
+    await expect(page.locator("#Q1 button").first()).toBeVisible();
+    await select(page, page, "25%");
+    await expect(page.locator("#pop").getByText("提问")).toBeVisible();
+    expect(fs.readFileSync(file, "utf8")).toBe(source);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

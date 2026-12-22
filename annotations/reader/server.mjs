@@ -310,11 +310,15 @@ export function serve(port, ip = loopback, allowUnsafeHost = false) {
         if (["export", "clean"].includes(payload.action))
           return json(await transfer(file, payload.action));
         return json(
-          await transaction(file, (data, source, doc) =>
-            ["edit", "accept", "reject", "revert"].includes(payload.action)
+          await transaction(file, (data, source, doc) => {
+            if (data.documentType === "markdown" && data.export)
+              throw Error("Clean the export first / 请先清除导出");
+            return ["edit", "accept", "reject", "revert"].includes(
+              payload.action,
+            )
               ? edit(file, data, source, doc, payload)
-              : change(data, doc, payload),
-          ),
+              : change(data, doc, payload);
+          }),
         );
       }
       deny();
