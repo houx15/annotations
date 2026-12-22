@@ -51,12 +51,12 @@ The listener stops after two hours without an authenticated request or local ope
 1. Open a file or folder. Select a passage and choose **Ask**. Enter sends and Shift+Enter adds a line. Esc keeps an unsent draft in this tab. Highlight saves immediately. Choose a colour or add a note. Use **Aa** to change language or turn shortcuts A, H and E off.
 2. In Codex (`$annotations`) or Claude Code (`/annotations`), say “answer my annotations on report.md”. In OpenCode or Antigravity CLI, say “use the annotations skill to answer my annotations on report.md”. If needed, ask the agent to read `~/.agents/skills/annotations/SKILL.md` directly. Ask a follow-up in a card. Say “answer as I go” for continuous answers. The Reader runs locally. The answering agent uses its own provider and permissions.
 3. Keep `report.md.annotations.json` beside the document. Questions and answers change only this file. **Edit**, **Accept** and **Revert** write the document. Markdown edits replace whole source blocks. HTML edits require a unique text match. Keep figures, scripts, styles and fonts in the document’s directory or its subfolders. HTML runs in an isolated frame. HTTPS assets are blocked by default. The notice above the document lists blocked hosts. Choose **Allow for this file** only if you trust the report to contact external sites and load scripts. The browser remembers the file path on this Reader port. Uncheck **Aa → Allow HTTPS assets for this report** to revoke access. For a single link, use `annotations open --remote report.html` without changing the saved choice. Markdown supports relative images and a limited set of attribute-free tags including `br`, `details` and `summary`.
-4. On a phone, confirm before exporting. **Export to file** writes a `.pre-export` backup and embeds threads. **Clean file** removes them. Clean before the next export. If the markup itself has been edited, inspect the backup before manual recovery.
+4. On a phone, confirm before exporting. **Export to file** writes a `.pre-export` backup and embeds threads. The Reader shows exported Markdown without the added markers in a read-only view. **Clean file** removes the markers from the file and resumes annotation. Clean before the next export. If the markup itself has been edited, inspect the backup before manual recovery.
 
 1. 打开文件或文件夹。选中文字，点击**提问**。回车发送，Shift+回车换行。Esc 会在当前标签页保留草稿。点击**高亮**立即保存，也可以换颜色或添加笔记。点击 **Aa** 切换语言或关闭 A、H、E 快捷键。
 2. 在智能体中说“使用 annotations 技能回答批注 report.md”。若未发现技能，请让智能体直接读取 `~/.agents/skills/annotations/SKILL.md`。可在卡片中追问，也可以说“边批边答”持续获取回复。阅读器在本机运行，回答问题的智能体使用自己的服务和权限。
 3. 将 `report.md.annotations.json` 与原文放在一起。提问和回答只更新批注文件。**编辑**、**接受**和**还原**会修改原文。Markdown 编辑整段源码，HTML 要求所选文字唯一。请将图片、脚本、样式和字体放在文档目录或其子目录。HTML 在隔离环境中运行。默认拦截 HTTPS 资源，文档上方会显示被拦截的域名。只有在信任报告可以访问外部网站并加载脚本时，才点击**允许此文件加载**。浏览器会按阅读器端口和文件路径记住选择。在 **Aa** 中取消勾选“允许此报告加载 HTTPS 资源”即可撤销。使用 `annotations open --remote report.html` 可生成允许加载的链接，不改变已保存的选择。Markdown 支持相对路径图片和不带属性的 `br`、`details`、`summary` 等标签。
-4. 手机上导出时需要确认。**导出到文件**会先保存 `.pre-export` 备份，再写入批注。再次导出前请先**清除导出**。如果导出标记本身已被修改，请检查备份后手动恢复。
+4. 手机上导出时需要确认。**导出到文件**会先保存 `.pre-export` 备份，再写入批注。导出后，阅读器以只读方式显示 Markdown 原文和批注，隐藏导出标记。点击**清除导出**可移除文件中的标记并继续批注。如果导出标记本身已被修改，请检查备份后手动恢复。
 
 ```sh
 annotations open .
@@ -68,6 +68,12 @@ annotations export report.md
 annotations clean report.md
 ```
 
+## Upgrade and rollback · 升级和回滚
+
+Run `annotations close` before reinstalling from an updated copy. Running Readers keep their old code until stopped. To restore a managed backup, stop the Readers and run `sh "$backup/annotations/install.sh"` with `backup` set to the directory printed during upgrade. Restart your agent and reopen the document.
+
+升级前执行 `annotations close`，再从新版目录运行安装脚本。正在运行的阅读器会一直使用旧版本，直到服务停止。回滚时先停止阅读器，将 `backup` 设为升级时打印的备份目录，再运行 `sh "$backup/annotations/install.sh"`。重启智能体会话并重新打开文档。
+
 ## Uninstall · 卸载
 
 Run `annotations close` first. After confirming the two links still point to this installation, delete the links and the installed folder. Your documents, sidecars and backups stay in place.
@@ -75,7 +81,8 @@ Run `annotations close` first. After confirming the two links still point to thi
 先运行 `annotations close`。确认下列两个链接仍指向本安装目录后，删除链接和安装目录。文档、批注和备份会保留。
 
 ```sh
-[ ! -L ~/.claude/skills/annotations ] || unlink ~/.claude/skills/annotations
-unlink ~/.local/bin/annotations
-rm -r ~/.agents/skills/annotations
+skill="$HOME/.agents/skills/annotations"
+[ "$(readlink "$HOME/.local/bin/annotations")" != "$skill/bin/annotations.mjs" ] || unlink "$HOME/.local/bin/annotations"
+[ "$(readlink "$HOME/.claude/skills/annotations")" != "$skill" ] || unlink "$HOME/.claude/skills/annotations"
+[ ! -f "$skill/.annotations-install" ] || rm -r "$skill"
 ```

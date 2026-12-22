@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.1
+
+- Keep Markdown passages and margin notes visible after export. Choose **Clean file** to resume annotation.
+- Read answers from standard input with `annotations answer <file> -`. The skill removes any temporary batch it creates.
+- Document ZIP installation, upgrade, rollback and link privacy. The installer reminds users to restart running Readers during upgrades.
+
+导出 Markdown 后，阅读器保留原文和批注视图。清除导出后可继续批注。智能体可以直接提交回答，无需临时文件。
+
 ## v1.0.0
 
 First public release · 首个公开版本

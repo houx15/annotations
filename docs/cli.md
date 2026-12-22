@@ -54,8 +54,9 @@ Use --help or --version with any command. <file> also accepts a sidecar path.
 ## answer
 
 ```text
-Usage: annotations answer <file> <answers.json> [--agent NAME]
+Usage: annotations answer <file> <answers.json|-> [--agent NAME]
 Append replies and report answered and refused IDs as JSON.
+Use - to read JSON from standard input.
 Supply an array like [{"id":"Q1","text":"An answer"}].
 Optional fields are detail, sources and suggestion ({old,new}). Agent defaults to Agent.
 Use --help or --version with any command. <file> also accepts a sidecar path.

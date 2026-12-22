@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
-test("12 isolated install, upgrade, backup and conflict", (t) => {
+test("12 isolated install, upgrade, rollback and conflict", (t) => {
   const HOME = fs.mkdtempSync(os.tmpdir() + "/install-"),
     env = {
       ...process.env,
@@ -21,7 +21,17 @@ test("12 isolated install, upgrade, backup and conflict", (t) => {
     fs.realpathSync(HOME + "/.claude/skills/annotations"),
     fs.realpathSync(HOME + "/.agents/skills/annotations"),
   );
-  assert.match(install(), /Backup/);
+  const marker = HOME + "/.agents/skills/annotations/previous";
+  fs.writeFileSync(marker, "previous build");
+  const upgrade = install();
+  assert.match(upgrade, /Running Readers keep the old version/);
+  assert.ok(!fs.existsSync(marker));
+  const backup = upgrade.match(/^Backup \/ 备份 (.+)$/m)[1];
+  execFileSync("sh", [backup + "/annotations/install.sh"], { env });
+  assert.equal(
+    fs.readFileSync(HOME + "/.claude/skills/annotations/previous", "utf8"),
+    "previous build",
+  );
   assert.equal(
     JSON.parse(
       execFileSync("annotations", ["stats", "tests/fixtures/en-report.md"], {

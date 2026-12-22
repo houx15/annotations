@@ -28,6 +28,8 @@ if exists "$dest" || exists "$claude" || exists "$bin"; then
  if ! "$shared" && exists "$claude"; then mv "$claude" "$backup/claude"; fi
  if exists "$bin"; then mv "$bin" "$backup/bin"; fi
  echo "Backup / 备份 $backup"
+ echo "Running Readers keep the old version. Close and reopen them to upgrade."
+ echo "运行中的阅读器仍使用旧版本。请先停止服务，再重新打开文档。"
 fi
 mv "$stage" "$dest"
 if ! "$shared"; then ln -s "$dest" "$claude"; fi

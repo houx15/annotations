@@ -100,7 +100,7 @@ async function run() {
         print(
           await answer(
             file,
-            JSON.parse(fs.readFileSync(args[0], "utf8")),
+            JSON.parse(fs.readFileSync(args[0] === "-" ? 0 : args[0], "utf8")),
             agent,
           ),
         );

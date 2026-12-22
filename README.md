@@ -14,7 +14,7 @@ Paste this into an agent that can run shell commands **on the computer where you
 
 > 请按 https://github.com/houx15/annotations 的 AGENTS.md 为当前用户安装，检查环境、验证命令和技能文件，并告诉我如何打开示例。
 
-Use macOS or Linux with a POSIX shell, Node.js 18 or newer, and a current desktop Chromium browser. Use a maintained Node release if possible. Native Windows installation is unsupported. Git is only needed to clone. A downloaded and unpacked copy works offline. The installer needs no administrator access, npm packages or API key.
+Use macOS or Linux with a POSIX shell, Node.js 18 or newer, and a current desktop Chromium browser. Use a maintained Node release if possible. Native Windows installation is unsupported. Git is only needed to clone. For an offline install, choose **Code → Download ZIP** on GitHub, unpack it and open the extracted directory. The installer needs no administrator access, npm packages or API key.
 
 ### Install by hand
 
@@ -34,7 +34,7 @@ test -r "$HOME/.agents/skills/annotations/SKILL.md"
 test -r "$HOME/.claude/skills/annotations/SKILL.md"
 ```
 
-Expect the CLI under `~/.local/bin`, version `1.0.0` and usage text. Add the PATH line to your shell profile if needed (for example, `~/.zprofile` for macOS login shells using zsh). The installer copies the runtime, so the checkout is optional after the walkthrough. Restart the agent session to refresh its skills.
+Expect the CLI under `~/.local/bin`, version `1.0.1` and usage text. Add the PATH line to your shell profile if needed (for example, `~/.zprofile` for macOS login shells using zsh). The installer copies the runtime, so the checkout is optional after the walkthrough. Restart the agent session to refresh its skills.
 
 | Agent | Installed under | Try in a new session |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ Expect the CLI under `~/.local/bin`, version `1.0.0` and usage text. Add the PAT
 
 Codex, Claude Code and OpenCode listed the installed skill in fresh CLI sessions. OpenCode also reads the Claude link. The tested Antigravity CLI read the [shared global directory](https://antigravity.google/docs/skills.md) but required sign-in to start a session. If the skill is missing, run `/skills reload` in Antigravity or ask the agent to read `~/.agents/skills/annotations/SKILL.md` and follow it explicitly. [Other agents can call the CLI directly](docs/agents.md).
 
-Before upgrading, run `annotations close` to stop all your Readers, then reinstall from an updated checkout. Older loopback processes without a control socket must be stopped separately using your operating system’s process manager. The installer backs up managed installs under `~/.local/share/annotations/` and refuses unrelated files.
+Already installed? See [Upgrade and rollback](#upgrade-and-rollback).
 
 ## Quick start
 
@@ -63,7 +63,7 @@ The full URL contains a private key, even on loopback. Keep it out of shared cha
 1. Select **Saturday visits rose by 25%**. Click **Ask**, type “How did we get 25%?” and press Enter.
 2. In your agent, ask it to **answer my annotations on report.md**. Give the full path if it is working elsewhere. The answer should appear in the margin. A follow-up reopens the thread.
 3. Try **Highlight** to keep a note. **Edit** changes the document directly. An agent’s proposed wording stays pending until you choose **Accept**.
-4. To share a marked-up copy, run `annotations export report.md`. This writes the original and saves `report.md.pre-export`. Run `annotations clean report.md` to remove the markup before exporting again. Keep the backup and `report.md.annotations.json` together with the document. Pending suggestions appear as comments in Markdown.
+4. To share a marked-up copy, run `annotations export report.md`. This writes the original and saves `report.md.pre-export`. Run `annotations clean report.md` to remove the markup before exporting again. Keep the backup and `report.md.annotations.json` together with the document. Pending suggestions appear as comments in Markdown. The Reader hides the exported Markdown markers and keeps the original passages and notes visible in a read-only view. Choose **Clean file** to resume annotating.
 5. Stop the default local Reader with `annotations close --host 127.0.0.1 --port 4871`. Use the actual port if you changed it.
 
 | English request | 中文指令 | Result |
@@ -90,7 +90,7 @@ Closing a tab leaves the server running. Revoke the links with `annotations clos
 ## Privacy and network access
 
 - The Reader and CLI run locally. They have no hosted backend or telemetry. By default your browser talks to a loopback server on port 4871. All Readers require a per-listener key for document access. The browser removes it from the URL fragment and keeps it in tab session storage. File registration and shutdown use a private Unix socket owned by your account. Processes running as you can use that socket. Anyone with the original link and access to the listener can read and edit all its documents. Use separate ports to isolate them.
-- Sidecars contain quotes, messages and edit history. Backups contain the source. Keep these out of shared repositories and synced folders unless you intend to share them. The Reader header and URLs contain full file paths. Crop them from screenshots.
+- Sidecars contain quotes, messages and edit history. Backups contain the source. Keep these out of shared repositories and synced folders unless you intend to share them. When an agent gives you a private link, it may remain in chat and session history. Closing that listener with `annotations close` revokes the link. The Reader header and URLs contain full file paths. Crop them from screenshots.
 - Your chosen agent may send document content, questions and tool output to its provider. Its permissions and privacy settings apply. Reading and highlighting work without an agent.
 - Network access to the Reader requires a network host, set explicitly or via `ANNOTATIONS_HOST`. Force loopback with `--host 127.0.0.1`. Avoid `--allow-unsafe-host` because other networks may expose documents and keys in cleartext.
 - HTML scripts run in a sandbox. External HTTPS assets are blocked by default. **Allow for this file** or `--remote` lets the browser contact external sites and load resources including scripts. Only enable this for trusted reports. Following external links also contacts other sites.
@@ -106,6 +106,32 @@ Closing a tab leaves the server running. Revoke the links with `annotations clos
 **A figure is missing.** Keep local assets below the document directory. Use static relative references and avoid symlinks. Scripts that construct local asset paths at runtime are unsupported. Check the blocked-host notice before enabling HTTPS.
 
 **An annotation lost its passage.** Inspect its saved quote. A rewrite can leave a passage missing or ambiguous. Select the new passage and ask again. If clean refuses changed markup, compare against the backup before manually recovering changes.
+
+## Upgrade and rollback
+
+**Upgrade.** Finish any active reading sessions first. A running Reader keeps its old code until the listener stops, even if you refresh the tab. `annotations close` revokes all your Reader links. It leaves independent `annotations wait` processes running. Ask your agent to stop continuous answering separately if needed.
+
+From a clean checkout on `main`, run the commands below. For a ZIP install, extract the new ZIP in a fresh directory and skip the Git command.
+
+```sh
+annotations close
+git pull --ff-only
+sh annotations/install.sh
+annotations --version
+```
+
+Keep the **Backup / 备份** path printed by the installer. It refuses unrelated files. Restart your agent session and reopen the document for a new link. Older Readers without a control socket need a one-time stop through the operating system’s process manager.
+
+**Roll back.** Replace `backup.XXXXXX` below with the saved directory name. Run the installer inside the backup’s `annotations` folder. It copies the saved version, recreates the CLI and Claude links, and backs up the version you are replacing. Leave the backup’s old links alone. They point at the active install.
+
+```sh
+backup="$HOME/.local/share/annotations/backup.XXXXXX"
+annotations close
+sh "$backup/annotations/install.sh"
+annotations --version
+```
+
+Confirm the previous version, restart the agent and reopen your documents. Neither operation rewrites your documents, sidecars or export backups.
 
 ## Uninstall
 

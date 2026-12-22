@@ -7,26 +7,31 @@
     <link rel="icon" href="data:," />
   </head>
   <body>
-    <header>
-      <div class="identity">
-        <strong id="name">Annotations</strong><small id="path"></small>
-      </div>
-      <span id="counts"></span>
-      <button id="notes" aria-controls="margin"></button
-      ><span id="watch" hidden></span>
-      <select id="filter"></select
-      ><button id="export"></button><button id="clean" hidden></button>
-      <details>
-        <summary aria-label="Settings">Aa</summary>
-        <div>
-          <label><input id="shortcuts" type="checkbox" /> A / H / E</label>
-          <label
-            ><input id="remote" type="checkbox" /><span id="remoteLabel"></span
-          ></label>
-          <button id="language"></button>
+    <div class="toolbar">
+      <header>
+        <div class="identity">
+          <strong id="name">Annotations</strong><small id="path"></small>
         </div>
-      </details>
-    </header>
+        <span id="counts"></span>
+        <button id="notes" aria-controls="margin"></button
+        ><span id="watch" hidden></span>
+        <select id="filter"></select
+        ><button id="export"></button><button id="clean" hidden></button>
+        <details>
+          <summary aria-label="Settings">Aa</summary>
+          <div>
+            <label><input id="shortcuts" type="checkbox" /> A / H / E</label>
+            <label
+              ><input id="remote" type="checkbox" /><span
+                id="remoteLabel"
+              ></span
+            ></label>
+            <button id="language"></button>
+          </div>
+        </details>
+      </header>
+      <div id="exported" role="status" hidden></div>
+    </div>
     <div id="blocked" role="status" hidden>
       <span id="blockedText"></span>
       <button id="allowRemote"></button>
