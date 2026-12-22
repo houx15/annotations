@@ -1,0 +1,125 @@
+# Annotations · 本地批注
+
+Select a passage in a local Markdown or HTML file, ask a question, and see your AI agent’s answer beside it. Follow up in the margin without copying paragraphs into chat. The original stays untouched while you ask and answer.
+
+在本地 Markdown 或 HTML 文件中选中文字提问，智能体会在段落旁回答。提问和回答保存在同目录的批注文件中，原文保持不变。[中文使用指南](annotations/README.md)
+
+![An answered question about a 25% increase in Saturday library visits, next to the selected sentence and its source table](docs/images/reader.png)
+
+## Give this link to your AI
+
+Paste this into an agent that can run shell commands **on the computer where you keep your documents**.
+
+> Install https://github.com/houx15/annotations for my account. Follow AGENTS.md, check prerequisites, verify the CLI and skill files, and tell me how to open the sample.
+
+> 请按 https://github.com/houx15/annotations 的 AGENTS.md 为当前用户安装，检查环境、验证命令和技能文件，并告诉我如何打开示例。
+
+Use macOS or Linux with a POSIX shell, Node.js 18 or newer, and a current desktop Chromium browser. Use a maintained Node release if possible. Native Windows installation is unsupported. Git is only needed to clone. A downloaded and unpacked copy works offline. The installer needs no administrator access, npm packages or API key.
+
+### Install by hand
+
+Start in a directory where you want the checkout. From an existing copy, skip the first two lines. Check the OS and Node version before running the installer.
+
+```sh
+git clone https://github.com/houx15/annotations.git
+cd annotations
+uname -s
+node -p process.versions.node
+sh annotations/install.sh
+export PATH="$HOME/.local/bin:$PATH"
+command -v annotations
+annotations --version
+annotations open --help
+test -r "$HOME/.agents/skills/annotations/SKILL.md"
+test -r "$HOME/.claude/skills/annotations/SKILL.md"
+```
+
+Expect the CLI under `~/.local/bin`, version `1.0.0` and usage text. Add the PATH line to your shell profile if needed (for example, `~/.zprofile` for macOS login shells using zsh). The installer copies the runtime, so the checkout is optional after the walkthrough. Restart the agent session to refresh its skills.
+
+| Agent | Installed under | Try in a new session |
+| --- | --- | --- |
+| Codex | `~/.agents/skills/annotations` | `$annotations open report.md for review` |
+| Claude Code | `~/.claude/skills/annotations` (link) | `/annotations 回答批注 report.md` |
+| OpenCode | `~/.agents/skills/annotations` | `Use the annotations skill to answer my annotations on report.md` |
+| Antigravity CLI | `~/.agents/skills/annotations` | `Use the annotations skill to open report.md for review` |
+
+Codex, Claude Code and OpenCode listed the installed skill in fresh CLI sessions. OpenCode also reads the Claude link. The tested Antigravity CLI read the [shared global directory](https://antigravity.google/docs/skills.md) but required sign-in to start a session. If the skill is missing, run `/skills reload` in Antigravity or ask the agent to read `~/.agents/skills/annotations/SKILL.md` and follow it explicitly. [Other agents can call the CLI directly](docs/agents.md).
+
+Before upgrading, run `annotations close` to stop all your Readers, then reinstall from an updated checkout. Older loopback processes without a control socket must be stopped separately using your operating system’s process manager. The installer backs up managed installs under `~/.local/share/annotations/` and refuses unrelated files.
+
+## Quick start
+
+Try the [sample report](docs/sample.md) on a disposable copy. Run these commands from the repository root.
+
+```sh
+demo=$(mktemp -d)
+cp docs/sample.md "$demo/report.md"
+cd "$demo"
+annotations open report.md
+```
+
+The full URL contains a private key, even on loopback. Keep it out of shared chats, logs and screenshots. Use `annotations open report.md --no-browser` to copy it privately without passing it to a browser launcher.
+
+1. Select **Saturday visits rose by 25%**. Click **Ask**, type “How did we get 25%?” and press Enter.
+2. In your agent, ask it to **answer my annotations on report.md**. Give the full path if it is working elsewhere. The answer should appear in the margin. A follow-up reopens the thread.
+3. Try **Highlight** to keep a note. **Edit** changes the document directly. An agent’s proposed wording stays pending until you choose **Accept**.
+4. To share a marked-up copy, run `annotations export report.md`. This writes the original and saves `report.md.pre-export`. Run `annotations clean report.md` to remove the markup before exporting again. Keep the backup and `report.md.annotations.json` together with the document. Pending suggestions appear as comments in Markdown.
+5. Stop the default local Reader with `annotations close --host 127.0.0.1 --port 4871`. Use the actual port if you changed it.
+
+| English request | 中文指令 | Result |
+| --- | --- | --- |
+| Open report.md for review | 打开批注 report.md | Open the Reader or get a local link |
+| Answer my annotations on report.md | 回答批注 report.md | Answer open questions once |
+| Answer as I go | 边批边答 | Wait for new questions until stopped, idle for 15 minutes or running for an hour |
+| Export annotations | 导出批注 | Embed threads as CriticMarkup or HTML |
+| Clean exported annotations | 清除导出 | Remove exported markup and keep the sidecar |
+
+## Read on a phone over Tailscale
+
+Connect both devices to your tailnet. On the computer with the file, check that `tailscale ip -4` prints its own IPv4 address. Use a dedicated port for a private document.
+
+```sh
+ip=$(tailscale ip -4)
+annotations open report.md --host "$ip" --port 4872 --no-browser
+```
+
+Open the **full printed link**, including the fragment, on the phone. Long-press a passage, tap **Ask**, then tap **Notes** for replies. Keep the link out of logs, screenshots and issues. Anyone who can reach the listener and has the link can **read and edit every document opened on that address and port**. Tailscale encrypts the HTTP traffic between peers. Use the IP directly. MagicDNS, proxies and Tailscale IPv6 are unsupported.
+
+Closing a tab leaves the server running. Revoke the links with `annotations close --host "$ip" --port 4872`. All listeners expire after two hours without an authenticated request or local open. `annotations close` without filters stops all your loopback and network Readers and revokes their links.
+
+## Privacy and network access
+
+- The Reader and CLI run locally. They have no hosted backend or telemetry. By default your browser talks to a loopback server on port 4871. All Readers require a per-listener key for document access. The browser removes it from the URL fragment and keeps it in tab session storage. File registration and shutdown use a private Unix socket owned by your account. Processes running as you can use that socket. Anyone with the original link and access to the listener can read and edit all its documents. Use separate ports to isolate them.
+- Sidecars contain quotes, messages and edit history. Backups contain the source. Keep these out of shared repositories and synced folders unless you intend to share them. The Reader header and URLs contain full file paths. Crop them from screenshots.
+- Your chosen agent may send document content, questions and tool output to its provider. Its permissions and privacy settings apply. Reading and highlighting work without an agent.
+- Network access to the Reader requires a network host, set explicitly or via `ANNOTATIONS_HOST`. Force loopback with `--host 127.0.0.1`. Avoid `--allow-unsafe-host` because other networks may expose documents and keys in cleartext.
+- HTML scripts run in a sandbox. External HTTPS assets are blocked by default. **Allow for this file** or `--remote` lets the browser contact external sites and load resources including scripts. Only enable this for trusted reports. Following external links also contacts other sites.
+
+## FAQ and troubleshooting
+
+**The agent cannot find the skill.** Restart it, verify both skill files above, or tell it to read `~/.agents/skills/annotations/SKILL.md`. If the shell cannot find the CLI, use `node ~/.agents/skills/annotations/bin/annotations.mjs --help`.
+
+**No answer appeared.** Ask the agent to answer, or start continuous mode. Run `annotations list report.md --json --all` and check the file and question status. The Reader does not call a model itself.
+
+**The browser did not open.** Run `annotations open report.md --no-browser --port 4873` and open the printed URL on the same machine. A phone needs the Tailscale steps above. For an expired link, open the file again and use the new link.
+
+**A figure is missing.** Keep local assets below the document directory. Use static relative references and avoid symlinks. Scripts that construct local asset paths at runtime are unsupported. Check the blocked-host notice before enabling HTTPS.
+
+**An annotation lost its passage.** Inspect its saved quote. A rewrite can leave a passage missing or ambiguous. Select the new passage and ask again. If clean refuses changed markup, compare against the backup before manually recovering changes.
+
+## Uninstall
+
+Run `annotations close` to stop all your Readers, then close their tabs. Check the targets with `ls -ld` first. Remove only links pointing to this installation and the managed skill folder. Documents, sidecars and upgrade backups stay in place.
+
+```sh
+skill="$HOME/.agents/skills/annotations"
+[ "$(readlink "$HOME/.local/bin/annotations")" != "$skill/bin/annotations.mjs" ] || unlink "$HOME/.local/bin/annotations"
+[ "$(readlink "$HOME/.claude/skills/annotations")" != "$skill" ] || unlink "$HOME/.claude/skills/annotations"
+[ ! -f "$skill/.annotations-install" ] || rm -r "$skill"
+```
+
+## Project guides
+
+[CLI](docs/cli.md) · [Architecture and security](docs/architecture.md) · [Sidecar schema](docs/sidecar.schema.json) · [Agent integration](docs/agents.md) · [Contributing](docs/contributing.md) · [Changelog](CHANGELOG.md)
+
+[MIT](LICENSE) · [Third-party licenses](annotations/reader/vendor/LICENSES.txt)

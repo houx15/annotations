@@ -1,0 +1,56 @@
+# Architecture · 架构
+
+A document and its adjacent JSON file are the shared state. The CLI and Reader server use the same Node modules. The browser never needs the agent’s credentials, and an agent can answer while the browser is closed.
+
+```text
+browser  <--- HTTP + event stream --->  reader/server.mjs
+                                               |
+agent    ---> bin/annotations.mjs ----> lib/sidecar.mjs
+                                               |
+                              report.md + report.md.annotations.json
+```
+
+## Following one question
+
+1. `open` resolves the document path, starts or reuses a listener and registers a file or folder. The Reader requests `/state`. Markdown becomes HTML through the vendored renderer. HTML runs inside a sandboxed frame with scripts enabled and an opaque origin.
+2. The browser maps a selection to offsets in normalized text. `lib/text.mjs` defines whitespace, block boundaries and excluded elements. `lib/anchor.mjs` parses the source and relocates quotes. Selection offsets use JavaScript UTF-16 code units, with an exclusive end. Source line pairs are one-based and inclusive for Markdown.
+3. **Ask** posts offsets, question and document digest to `/change`. A stale selection fails. The server creates a question with a stable ID, quote, surrounding context, section and position.
+4. The agent reads `list --json` and submits an answer batch. The CLI appends a message under lock. The `/events` stream prompts the Reader to refresh. A follow-up reopens the question. Continuous mode is an agent looping over `wait` and `answer`.
+5. After a source change, exact text, context and fuzzy matching help locate the passage. Ambiguous or missing passages can become `orphaned`. Their saved quotes and threads remain available.
+
+## Sidecar v1 · 批注文件
+
+See the [JSON Schema](sidecar.schema.json). A new in-memory record for `report.md` starts like this.
+
+```json
+{
+  "version": 1,
+  "document": "report.md",
+  "documentType": "markdown",
+  "documentHash": null,
+  "nextId": { "Q": 1, "H": 1, "E": 1 },
+  "watch": null,
+  "items": []
+}
+```
+
+- The document hash becomes a SHA-256 digest when refreshed. Counters allocate separate question, highlight and edit IDs. A highlight converted to a question keeps its previous ID in `formerId`.
+- Questions move from `open` to `answered` or `resolved`. Messages carry ISO timestamps. Suggestions have their own pending, accepted or rejected state. An edit records source text before and after, its position and the resulting digest.
+- A watcher records its PID, agent and heartbeat every ten seconds. Deleted items retain a millisecond timestamp for a short undo window. A later transaction prunes them after ten seconds.
+- `list` adds context such as the enclosing paragraph to its output. Do not save that projection over the sidecar. The schema documents the format. Runtime reads check version and document type without running a schema validator.
+
+## Writes and recovery
+
+`transaction` creates a sibling `.annotations.json.lock` exclusively, retries contention with jitter and treats locks older than ten seconds as stale. It rereads the current source and sidecar under lock. Updates use a temporary file and rename. This assumes a local filesystem and short transactions. Source and sidecar renames are separate operations. Keep independent backups of important documents.
+
+Questions, highlights and answers only update sidecar data. `lib/edit.mjs` checks the digest and source before applying edits, accepted suggestions or reverts. Markdown edits replace source blocks. HTML edits require a unique text match. `lib/export.mjs` backs up the source, records patches and original anchors, then embeds markup. Markdown suggestions are advisory comments so CriticMarkup accept/reject operations cannot duplicate the original words. Cleaning an unchanged export restores the backup byte for byte. If other text changed, clean attempts to remove the recorded insertions and refuses when it cannot match them safely.
+
+## Server and trust boundaries
+
+- **Every listener** requires a key for document requests, including loopback on the default port 4871. Host and Origin checks restrict browser requests. Changes require a matching Origin and JSON POST. File registration and shutdown use a per-user Unix socket in an owner-only directory. HTTP clients cannot register files. Processes running under the same OS account can use the socket. Folder registration includes supported descendants.
+- **Tailscale** adds checks for the bound interface, Tailscale IPv4 ownership and peer address range. Tailnet access rules still apply. An explicit unsafe interface bypasses tailnet protection and may expose plaintext HTTP.
+- **Links** carry a random 32-byte key in the fragment. The public unlock page strips it, verifies it and uses tab session storage. Authenticated requests send an origin-specific header without cookies. One key covers the listener, including later documents. Shutdown revokes it and disconnects streams. All listeners expire after two idle hours. `annotations close` stops all your listeners. Filter by host and port for a single one.
+- **Assets** use restricted paths under the document folder. The server limits local resources to supported static references and embeds them for sandboxed HTML. Markdown images are fetched with the key header and displayed as blobs. The frame receives no listener key. External HTTPS assets require consent or a link opened with `--remote`. A report can run scripts, so only open trusted HTML and keep sensitive assets separate.
+- **Agents** receive thread and document context through their own tools. Treat that content as untrusted data. Never include private links in sidecars, screenshots, logs or bug reports.
+
+相关命令见[命令参考](cli.md)。批注和原文应一起移动和备份。请勿直接覆盖批注文件。

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Visits by period</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <h1>Visits by period</h1>
+    <img src="fig.svg" alt="Morning and evening visits" />
+    <svg width="220" height="42"></svg>
+    <p id="a">Morning visits rose in May.</p>
+    <p id="b">Morning visits fell in June.</p>
+    <script>
+      document.querySelector("svg").innerHTML =
+        '<text x="5" y="28">Morning visits</text>';
+      document.addEventListener("DOMContentLoaded", () => {
+        document.body.onmouseup = () =>
+          (document.body.dataset.selected = "yes");
+        document.onmousedown = () => {};
+        window.onmessage = () => (document.body.dataset.messaged = "yes");
+      });
+    </script>
+  </body>
+</html>

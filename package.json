@@ -1,0 +1,20 @@
+{
+  "private": true,
+  "scripts": {
+    "verify": "node --test tests/unit && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@vscode/markdown-it-katex": "^1.1.2",
+    "diff-match-patch": "^1.0.5",
+    "entities": "^9.0.0",
+    "esbuild": "^0.28.2",
+    "katex": "0.16.47",
+    "markdown-it": "^15.2.0",
+    "markdown-it-footnote": "^4.1.0",
+    "markdown-it-task-lists": "^2.1.1",
+    "parse5": "^8.1.1",
+    "pngjs": "^7.0.0",
+    "prettier": "^3.10.3"
+  }
+}

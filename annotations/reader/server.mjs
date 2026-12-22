@@ -1,0 +1,333 @@
+import { assetRoots, resources } from "./assets.mjs";
+import { transfer } from "../lib/export.mjs";
+import { edit } from "../lib/edit.mjs";
+import { guard } from "./access.mjs";
+import { register } from "./control.mjs";
+import {
+  allowedRequest,
+  loopback,
+  readerAddress,
+  verifyInterface,
+} from "./address.mjs";
+import http from "node:http";
+import path from "node:path";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  transaction,
+  read,
+  stats,
+  change,
+  typeOf,
+  side,
+} from "../lib/sidecar.mjs";
+import { render } from "../lib/anchor.mjs";
+const here = fileURLToPath(new URL(".", import.meta.url));
+export async function open(
+  file,
+  port,
+  noBrowser,
+  remote = false,
+  ip = loopback,
+  allowUnsafeHost = false,
+) {
+  const address = readerAddress(ip, port, allowUnsafeHost);
+  verifyInterface(address);
+  const { host, origin } = address;
+  const connect = () => register(address, file);
+  let key = await connect();
+  if (key === null) {
+    spawn(
+      process.execPath,
+      [
+        fileURLToPath(import.meta.url),
+        String(port),
+        host,
+        ...(allowUnsafeHost ? ["--allow-unsafe-host"] : []),
+      ],
+      { detached: true, stdio: "ignore" },
+    ).unref();
+    const deadline = Date.now() + 4000;
+    while (key === null && Date.now() < deadline) {
+      await delay(80);
+      key = await connect();
+    }
+  }
+  if (key === null) throw Error("Reader unavailable on " + origin);
+  console.error(
+    `Private link for ${origin}: holders can read and edit all documents opened here. Idle limit 2h. / 持链接者可读写此处打开的所有文档，闲置两小时后关闭。`,
+  );
+  const url =
+    origin +
+    "/unlock" +
+    "?file=" +
+    encodeURIComponent(file) +
+    (remote ? "&remote=1" : "") +
+    "#k=" +
+    key;
+  console.log(url);
+  if (!noBrowser)
+    spawn(process.platform === "darwin" ? "open" : "xdg-open", [url], {
+      stdio: "ignore",
+    }).on("error", () => console.error("Open the URL above"));
+}
+function folder(root) {
+  const files = [];
+  let visited = 0,
+    limited = false;
+  function scan(dir, depth) {
+    if (depth > 12) {
+      limited = true;
+      return;
+    }
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (++visited > 20000 || files.length >= 2000) {
+        limited = true;
+        return;
+      }
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) scan(file, depth + 1);
+      else if (entry.isFile() && /\.(md|html?)$/i.test(file)) {
+        const stat = fs.statSync(file, { throwIfNoEntry: false });
+        if (!stat) continue;
+        let open = "?";
+        try {
+          open = stats(read(file)).open;
+        } catch {
+          /* Keep other documents accessible. */
+        }
+        files.push({
+          file,
+          relative: path.relative(root, file),
+          mtime: stat.mtimeMs,
+          open,
+        });
+      }
+    }
+  }
+  scan(root, 0);
+  return { files: files.sort((a, b) => b.mtime - a.mtime), limited };
+}
+function events(file, res) {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+  });
+  res.write(": ready\n\n");
+  const timers = {};
+  const watcher = fs.watch(path.dirname(file), (_, name) => {
+    const event =
+      name === path.basename(file)
+        ? "doc-changed"
+        : name === path.basename(side(file))
+          ? "sidecar-changed"
+          : null;
+    if (!event) return;
+    clearTimeout(timers[event]);
+    timers[event] = setTimeout(async () => {
+      try {
+        if (event === "doc-changed" && fs.existsSync(side(file)))
+          await transaction(file, () => {});
+        res.write("event: " + event + "\ndata: changed\n\n");
+      } catch {
+        res.end();
+      }
+    }, 300);
+  });
+  watcher.on("error", () => res.end());
+  res.on("close", () => {
+    watcher.close();
+    Object.values(timers).forEach(clearTimeout);
+  });
+}
+async function body(req) {
+  let s = "";
+  req.setEncoding("utf8");
+  for await (const chunk of req) {
+    s += chunk;
+    if (s.length > 2000000) throw Error("Request too large");
+  }
+  return s;
+}
+const surface =
+  fs
+    .readFileSync(here + "../lib/text.mjs", "utf8")
+    .replaceAll("export function", "function") +
+  "\n" +
+  fs.readFileSync(here + "surface.js", "utf8");
+// Native stylesheet/script loads cannot set an application header. Bundle
+// the offline UI and fonts in one authenticated response for all tabs.
+let bundle;
+function clientBundle() {
+  if (bundle) return bundle;
+  const read = (name) => fs.readFileSync(here + name, "utf8");
+  const math = read("vendor/katex.min.css").replace(
+    /url\(fonts\/([\w-]+\.woff2)\) format\("woff2"\)[^}]+/g,
+    (_, name) =>
+      "url(data:font/woff2;base64," +
+      fs.readFileSync(here + "vendor/fonts/" + name).toString("base64") +
+      ') format("woff2")',
+  );
+  bundle = JSON.stringify({
+    styles: math + "\n" + read("reader.css"),
+    scripts: [surface, read("vendor/diff.js"), read("reader.js")],
+  });
+  return bundle;
+}
+function htmlDoc(source) {
+  const script =
+    "<script>(()=>{" +
+    surface +
+    '\naddEventListener("DOMContentLoaded",()=>mount(document.body))})();</script>';
+  const head =
+    source.match(/<head\b[^>]*>/i) || source.match(/<!doctype[^>]*>/i);
+  const pos = head ? head.index + head[0].length : 0;
+  return source.slice(0, pos) + script + source.slice(pos);
+}
+export function serve(port, ip = loopback, allowUnsafeHost = false) {
+  const address = readerAddress(ip, port, allowUnsafeHost);
+  verifyInterface(address);
+  const { host, origin } = address;
+  const assets = assetRoots();
+  const files = new Set(),
+    dirs = new Set();
+  function add(input) {
+    const file = fs.realpathSync(input);
+    if (fs.statSync(file).isDirectory()) dirs.add(file);
+    else {
+      typeOf(file);
+      files.add(file);
+    }
+  }
+  function clear() {
+    files.clear();
+    dirs.clear();
+    assets.clear();
+  }
+  const server = http.createServer(async (req, res) => {
+    const send = (s, type = "text/plain", code = 200) => {
+      res.writeHead(code, {
+        "Content-Type":
+          type + (type.startsWith("font") ? "" : "; charset=utf-8"),
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+      });
+      res.end(s);
+    };
+    const deny = () => send("File not opened", undefined, 403);
+    const json = (value) => send(JSON.stringify(value), "application/json");
+    try {
+      const { pathname: url, searchParams } = new URL(req.url, origin);
+      const asset = url.startsWith("/asset/") && req.method === "GET";
+      if (!allowedRequest(address, req.headers, asset)) return deny();
+      if (!(await authorize(req, res, url, send, deny))) return;
+      if (asset) return assets.serve(url, res, send, deny);
+      if (url === "/client") return send(clientBundle(), "application/json");
+      if (url === "/open") return deny();
+      const input = searchParams.get("file");
+      if (!input || !fs.existsSync(input)) return deny();
+      const file = fs.realpathSync(input);
+      if (!dirs.has(file)) {
+        if (!/\.(md|html?)$/i.test(file) || !fs.statSync(file).isFile())
+          return deny();
+        if (
+          !files.has(file) &&
+          ![...dirs].some((dir) => {
+            const parts = path.relative(dir, file).split(path.sep);
+            return (
+              parts.length <= 13 &&
+              parts.every(
+                (part) =>
+                  part && !part.startsWith(".") && part !== "node_modules",
+              ) &&
+              path.resolve(input) === file
+            );
+          })
+        )
+          return deny();
+      }
+      if (dirs.has(file) && url === "/events")
+        return send("", "text/event-stream", 204);
+      if (dirs.has(file) && url === "/state") return json(folder(file));
+      typeOf(file);
+      if (url === "/events") return events(file, res);
+      if (url === "/doc" && typeOf(file) === "html") {
+        const source = fs.readFileSync(file, "utf8");
+        // The sandbox receives the report and embedded assets, never the key.
+        return send(htmlDoc(resources(file, source, true).html));
+      }
+      if (url === "/state")
+        return json(
+          await transaction(
+            file,
+            (data, source, doc) => ({
+              ...data,
+              items: data.items
+                .filter((i) => !i.deleted)
+                .map((i) => ({
+                  ...i,
+                  thread: i.thread.map((m) =>
+                    m.role === "agent" ? { ...m, html: render(m.text) } : m,
+                  ),
+                })),
+              ...(searchParams.get("digest") === data.documentHash
+                ? {}
+                : {
+                    source,
+                    assetRoot: assets.base(file, doc().html),
+                    plain: doc().plain,
+                    tags:
+                      data.documentType === "html"
+                        ? doc().segments.map((s) => [
+                            s.start,
+                            s.end,
+                            s.node.parentNode.tagName,
+                          ])
+                        : undefined,
+                    html: data.documentType === "markdown" ? doc().html : null,
+                  }),
+            }),
+            { readOnly: true },
+          ),
+        );
+      if (
+        url === "/change" &&
+        req.method === "POST" &&
+        req.headers.origin === origin &&
+        req.headers["content-type"] === "application/json"
+      ) {
+        const payload = JSON.parse(await body(req));
+        if (["export", "clean"].includes(payload.action))
+          return json(await transfer(file, payload.action));
+        return json(
+          await transaction(file, (data, source, doc) =>
+            ["edit", "accept", "reject", "revert"].includes(payload.action)
+              ? edit(file, data, source, doc, payload)
+              : change(data, doc, payload),
+          ),
+        );
+      }
+      deny();
+    } catch (e) {
+      send(e.message, undefined, 400);
+    }
+  });
+  const authorize = guard(server, address, add, clear, body);
+  return server.listen(port, host);
+}
+if (process.argv[1] === fileURLToPath(import.meta.url))
+  serve(
+    Number(process.argv[2]),
+    process.argv[3],
+    process.argv[4] === "--allow-unsafe-host",
+  );

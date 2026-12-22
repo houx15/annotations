@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Annotations sidecar v1",
+  "type": "object",
+  "required": [
+    "version",
+    "document",
+    "documentType",
+    "documentHash",
+    "nextId",
+    "watch",
+    "items"
+  ],
+  "properties": {
+    "version": { "const": 1 },
+    "document": { "type": "string" },
+    "documentType": { "enum": ["markdown", "html"] },
+    "documentHash": {
+      "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/hash" }]
+    },
+    "nextId": {
+      "type": "object",
+      "required": ["Q", "H", "E"],
+      "additionalProperties": { "type": "integer", "minimum": 1 }
+    },
+    "watch": {
+      "type": ["null", "object"],
+      "required": ["agent", "heartbeat", "pid"],
+      "properties": {
+        "agent": { "type": "string" },
+        "heartbeat": { "$ref": "#/$defs/time" },
+        "pid": { "type": "integer" }
+      }
+    },
+    "items": { "type": "array", "items": { "$ref": "#/$defs/item" } },
+    "export": {
+      "type": "object",
+      "required": ["digest", "patches", "anchors"],
+      "properties": {
+        "digest": { "$ref": "#/$defs/hash" },
+        "anchors": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/anchor" }
+        },
+        "patches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["pos", "text"],
+            "properties": {
+              "pos": { "type": "integer" },
+              "text": { "type": "string" },
+              "order": { "type": "integer" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "time": { "type": "string", "format": "date-time" },
+    "anchor": {
+      "type": "object",
+      "required": [
+        "quote",
+        "prefix",
+        "suffix",
+        "start",
+        "end",
+        "section",
+        "state"
+      ],
+      "properties": {
+        "quote": { "type": "string", "minLength": 1 },
+        "prefix": { "type": "string" },
+        "suffix": { "type": "string" },
+        "start": { "type": "integer", "minimum": 0 },
+        "end": { "type": "integer", "minimum": 1 },
+        "section": { "type": "string" },
+        "repeated": { "type": "boolean" },
+        "occurrences": { "type": "integer", "minimum": 1 },
+        "sourceLines": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer", "minimum": 1 }
+        },
+        "state": { "enum": ["anchored", "moved", "orphaned"] }
+      }
+    },
+    "message": {
+      "type": "object",
+      "required": ["role", "text", "at"],
+      "properties": {
+        "role": { "enum": ["user", "agent"] },
+        "text": { "type": "string", "minLength": 1 },
+        "at": { "$ref": "#/$defs/time" },
+        "agent": { "type": "string" },
+        "detail": { "type": ["string", "null"] },
+        "sources": { "type": "array", "items": { "type": "string" } },
+        "suggestion": {
+          "type": ["object", "null"],
+          "required": ["old", "new", "state"],
+          "properties": {
+            "old": { "type": "string" },
+            "new": { "type": "string" },
+            "state": { "enum": ["pending", "accepted", "rejected"] }
+          }
+        }
+      },
+      "if": { "properties": { "role": { "const": "agent" } } },
+      "then": { "required": ["agent"] }
+    },
+    "item": {
+      "type": "object",
+      "required": ["id", "kind", "status", "created", "anchor", "thread"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[QHE][1-9][0-9]*$" },
+        "formerId": { "type": "string" },
+        "kind": { "enum": ["question", "highlight", "edit"] },
+        "status": {
+          "enum": [
+            "open",
+            "answered",
+            "resolved",
+            "none",
+            "applied",
+            "reverted"
+          ]
+        },
+        "created": { "$ref": "#/$defs/time" },
+        "color": { "type": ["string", "null"] },
+        "deleted": { "type": "integer" },
+        "anchor": { "$ref": "#/$defs/anchor" },
+        "thread": { "type": "array", "items": { "$ref": "#/$defs/message" } },
+        "before": { "type": "string" },
+        "after": { "type": "string" },
+        "pos": { "type": "integer", "minimum": 0 },
+        "blockEdit": { "type": "boolean" },
+        "by": { "type": "string" },
+        "at": { "$ref": "#/$defs/time" },
+        "afterHash": { "$ref": "#/$defs/hash" }
+      },
+      "if": { "properties": { "kind": { "const": "edit" } } },
+      "then": { "required": ["before", "after", "pos", "afterHash"] }
+    }
+  }
+}

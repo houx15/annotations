@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Annotations</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <header>
+      <div class="identity">
+        <strong id="name">Annotations</strong><small id="path"></small>
+      </div>
+      <span id="counts"></span>
+      <button id="notes" aria-controls="margin"></button
+      ><span id="watch" hidden></span>
+      <select id="filter"></select
+      ><button id="export"></button><button id="clean" hidden></button>
+      <details>
+        <summary aria-label="Settings">Aa</summary>
+        <div>
+          <label><input id="shortcuts" type="checkbox" /> A / H / E</label>
+          <label
+            ><input id="remote" type="checkbox" /><span id="remoteLabel"></span
+          ></label>
+          <button id="language"></button>
+        </div>
+      </details>
+    </header>
+    <div id="blocked" role="status" hidden>
+      <span id="blockedText"></span>
+      <button id="allowRemote"></button>
+    </div>
+    <main>
+      <section id="paper"><article id="article"></article></section>
+      <aside id="margin"></aside>
+    </main>
+    <div id="pop" hidden></div>
+    <div id="toast" hidden></div>
+  </body>
+</html>
