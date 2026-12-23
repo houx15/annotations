@@ -2,6 +2,8 @@ import { assetRoots, resources } from "./assets.mjs";
 import { transfer } from "../lib/export.mjs";
 import { edit } from "../lib/edit.mjs";
 import { guard } from "./access.mjs";
+import { taskBoard } from "./tasks.mjs";
+import { resolveResults } from "./results.mjs";
 import { register } from "./control.mjs";
 import {
   allowedRequest,
@@ -32,11 +34,12 @@ export async function open(
   remote = false,
   ip = loopback,
   allowUnsafeHost = false,
+  commentsOnly = false,
 ) {
   const address = readerAddress(ip, port, allowUnsafeHost);
   verifyInterface(address);
   const { host, origin } = address;
-  const connect = () => register(address, file);
+  const connect = () => register(address, file, commentsOnly);
   let key = await connect();
   if (key === null) {
     spawn(
@@ -46,6 +49,7 @@ export async function open(
         String(port),
         host,
         ...(allowUnsafeHost ? ["--allow-unsafe-host"] : []),
+        ...(commentsOnly ? ["--comments-only"] : []),
       ],
       { detached: true, stdio: "ignore" },
     ).unref();
@@ -57,7 +61,9 @@ export async function open(
   }
   if (key === null) throw Error("Reader unavailable on " + origin);
   console.error(
-    `Private link for ${origin}: holders can read and edit all documents opened here. Idle limit 2h. / 持链接者可读写此处打开的所有文档，闲置两小时后关闭。`,
+    commentsOnly
+      ? `Comments only on ${origin}. All documents here are visible. / 仅批注，可查看此处所有文档。`
+      : `Private link for ${origin}: holders can read, edit, request work and approve costs for all documents opened here. Idle limit 2h. / 持链接者可读写此处所有文档、派活和同意费用，闲置两小时后关闭。`,
   );
   const url =
     origin +
@@ -117,7 +123,7 @@ function folder(root) {
   scan(root, 0);
   return { files: files.sort((a, b) => b.mtime - a.mtime), limited };
 }
-function events(file, res) {
+function events(file, res, verify) {
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
     "Cache-Control": "no-cache",
@@ -136,7 +142,7 @@ function events(file, res) {
     timers[event] = setTimeout(async () => {
       try {
         if (event === "doc-changed" && fs.existsSync(side(file)))
-          await transaction(file, () => {});
+          await transaction(file, () => {}, { verify });
         res.write("event: " + event + "\ndata: changed\n\n");
       } catch {
         res.end();
@@ -193,7 +199,13 @@ function htmlDoc(source) {
   const pos = head ? head.index + head[0].length : 0;
   return source.slice(0, pos) + script + source.slice(pos);
 }
-export function serve(port, ip = loopback, allowUnsafeHost = false) {
+export function serve(
+  port,
+  ip = loopback,
+  allowUnsafeHost = false,
+  commentsOnly = false,
+) {
+  const tasks = taskBoard(commentsOnly);
   const address = readerAddress(ip, port, allowUnsafeHost);
   verifyInterface(address);
   const { host, origin } = address;
@@ -236,7 +248,7 @@ export function serve(port, ip = loopback, allowUnsafeHost = false) {
       if (url === "/open") return deny();
       const input = searchParams.get("file");
       if (!input || !fs.existsSync(input)) return deny();
-      const file = fs.realpathSync(input);
+      let file = fs.realpathSync(input);
       if (!dirs.has(file)) {
         if (!/\.(md|html?)$/i.test(file) || !fs.statSync(file).isFile())
           return deny();
@@ -259,8 +271,22 @@ export function serve(port, ip = loopback, allowUnsafeHost = false) {
       if (dirs.has(file) && url === "/events")
         return send("", "text/event-stream", 204);
       if (dirs.has(file) && url === "/state") return json(folder(file));
+      const root = file,
+        ids = searchParams.getAll("result");
+      let parent;
+      const verify = () => {
+        try {
+          const resolved = resolveResults(root, ids);
+          if (parent && file !== resolved.file) throw Error();
+          file = resolved.file;
+          parent = resolved.origin;
+        } catch {
+          throw Error("Result unavailable or changed / 成果已变更或不可用");
+        }
+      };
+      verify();
       typeOf(file);
-      if (url === "/events") return events(file, res);
+      if (url === "/events") return events(file, res, verify);
       if (url === "/doc" && typeOf(file) === "html") {
         const source = fs.readFileSync(file, "utf8");
         // The sandbox receives the report and embedded assets, never the key.
@@ -272,6 +298,10 @@ export function serve(port, ip = loopback, allowUnsafeHost = false) {
             file,
             (data, source, doc) => ({
               ...data,
+              document: path.basename(file),
+              parent: parent ?? null,
+              commentsOnly,
+              serverTime: Date.now(),
               items: data.items
                 .filter((i) => !i.deleted)
                 .map((i, row) => ({
@@ -280,6 +310,7 @@ export function serve(port, ip = loopback, allowUnsafeHost = false) {
                     m.role === "agent"
                       ? {
                           ...m,
+                          task: tasks.view(file, i, m),
                           html: render(m.text, `reply-${row}-${index}`),
                           detailHtml: m.detail
                             ? render(m.detail, `detail-${row}-${index}`)
@@ -305,7 +336,7 @@ export function serve(port, ip = loopback, allowUnsafeHost = false) {
                     html: data.documentType === "markdown" ? doc().html : null,
                   }),
             }),
-            { readOnly: true },
+            { readOnly: true, verify },
           ),
         );
       if (
@@ -315,18 +346,34 @@ export function serve(port, ip = loopback, allowUnsafeHost = false) {
         req.headers["content-type"] === "application/json"
       ) {
         const payload = JSON.parse(await body(req));
+        if (
+          (commentsOnly || parent) &&
+          ["edit", "accept", "revert", "export", "clean"].includes(
+            payload.action,
+          )
+        )
+          return deny();
         if (["export", "clean"].includes(payload.action))
           return json(await transfer(file, payload.action));
         return json(
-          await transaction(file, (data, source, doc) => {
-            if (data.documentType === "markdown" && data.export)
-              throw Error("Clean the export first / 请先清除导出");
-            return ["edit", "accept", "reject", "revert"].includes(
-              payload.action,
-            )
-              ? edit(file, data, source, doc, payload)
-              : change(data, doc, payload);
-          }),
+          await transaction(
+            file,
+            (data, source, doc) => {
+              if (data.documentType === "markdown" && data.export)
+                throw Error("Clean the export first / 请先清除导出");
+              if (["approve", "decline", "retry"].includes(payload.action))
+                return tasks.decide(file, data, payload);
+              const result = ["edit", "accept", "reject", "revert"].includes(
+                payload.action,
+              )
+                ? edit(file, data, source, doc, payload)
+                : change(data, doc, payload);
+              if (["ask", "reply"].includes(payload.action))
+                tasks.mark(file, result, parent ? verify : undefined);
+              return result;
+            },
+            { verify },
+          ),
         );
       }
       deny();
@@ -334,12 +381,16 @@ export function serve(port, ip = loopback, allowUnsafeHost = false) {
       send(e.message, undefined, 400);
     }
   });
-  const authorize = guard(server, address, add, clear, body);
+  const authorize = guard(server, address, add, clear, body, undefined, {
+    commentsOnly,
+    task: tasks.command,
+  });
   return server.listen(port, host);
 }
 if (process.argv[1] === fileURLToPath(import.meta.url))
   serve(
     Number(process.argv[2]),
     process.argv[3],
-    process.argv[4] === "--allow-unsafe-host",
+    process.argv.includes("--allow-unsafe-host"),
+    process.argv.includes("--comments-only"),
   );

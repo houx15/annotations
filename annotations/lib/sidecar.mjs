@@ -78,7 +78,11 @@ function beforeExport(source, patches) {
 }
 
 // All mutations are synchronous while holding the lock. Never commit a cached snapshot.
-export async function transaction(file, update, { readOnly = false } = {}) {
+export async function transaction(
+  file,
+  update,
+  { readOnly = false, verify } = {},
+) {
   typeOf(file);
   const lock = side(file) + ".lock";
   while (true) {
@@ -94,6 +98,7 @@ export async function transaction(file, update, { readOnly = false } = {}) {
     }
   }
   try {
+    verify?.();
     const data = read(file),
       before = JSON.stringify(data),
       diskSource = fs.readFileSync(file, "utf8"),
@@ -310,7 +315,7 @@ export function stats(data) {
     }
   return counts;
 }
-export async function wait(file, agent, seconds) {
+export async function wait(file, agent, seconds, ready) {
   const until = Date.now() + seconds * 1000;
   let heartbeat = 0,
     stopped = false;
@@ -327,8 +332,16 @@ export async function wait(file, agent, seconds) {
         });
         heartbeat = Date.now();
       }
+      const { items } = read(file);
       if (
-        read(file).items.some(
+        ready &&
+        items.some((i) => i.thread.some((m) => m.task?.state === "ready"))
+      ) {
+        const tasks = await ready();
+        if (tasks.length) return { ...(await list(file)), ready: tasks };
+      }
+      if (
+        items.some(
           (i) =>
             !i.deleted &&
             i.status === "open" &&

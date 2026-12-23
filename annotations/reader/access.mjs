@@ -57,6 +57,7 @@ export function guard(
   clear,
   body,
   idleMs = 2 * 60 * 60 * 1000,
+  options,
 ) {
   const token = randomBytes(32).toString("base64url");
   const matches = (value) =>
@@ -96,6 +97,7 @@ export function guard(
       },
       stop,
       body,
+      options,
     );
     reset();
   });

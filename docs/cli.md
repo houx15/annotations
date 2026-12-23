@@ -11,6 +11,7 @@ Usage: annotations <command> [options]
   list    Refresh anchors and list open questions.
   answer  Append replies and report answered and refused IDs as JSON.
   wait    Wait for an open question, then print list JSON or {"timeout":true}.
+  task    Manage requests received through this Reader.
   stats   Print JSON counts by kind and question status.
   export  Back up to <file>.pre-export and embed annotations in the document.
   clean   Remove exported markup using the sidecar and .pre-export backup.
@@ -20,15 +21,17 @@ Use --help or --version with any command. <file> also accepts a sidecar path.
 ## open
 
 ```text
-Usage: annotations open <file|folder> [--no-browser] [--port N] [--host IP] [--remote] [--allow-unsafe-host]
+Usage: annotations open <file|folder> [--no-browser] [--comments-only] [--port N] [--host IP] [--remote] [--allow-unsafe-host]
 Start or reuse a Reader and print its URL.
 --no-browser        Skip launching the default browser.
+--comments-only     Disable tasks and source writes for this listener. Use a separate
+                    port if an existing listener has a different mode.
 --port N            Listen on this port (default PORT or 4871).
 --host IP           Bind to loopback or this computer's Tailscale IPv4
                     (default ANNOTATIONS_HOST or 127.0.0.1).
 --remote            Allow external HTTPS assets, including scripts, for this link.
 --allow-unsafe-host Permit other specific interfaces. HTTP may expose data and keys.
-Keep every link private. Each grants read/write access to the entire listener.
+Keep every link private. One link covers this listener, including work and approvals by default.
 Use --help or --version with any command. <file> also accepts a sidecar path.
 ```
 
@@ -65,9 +68,28 @@ Use --help or --version with any command. <file> also accepts a sidecar path.
 ## wait
 
 ```text
-Usage: annotations wait <file> [--agent NAME] [--timeout S]
+Usage: annotations wait <file> [--agent NAME] [--timeout S] [--host IP] [--port N]
 Wait for an open question, then print list JSON or {"timeout":true}.
-Agent defaults to Agent. Timeout is in seconds (default 900). Questions settle for 2 seconds.
+Agent defaults to Agent. Timeout is in seconds (default 900). Questions settle for 2 seconds. Approved or retried tasks also wake wait on the matching listener.
+Use --help or --version with any command. <file> also accepts a sidecar path.
+```
+
+## task
+
+```text
+Usage: annotations task <file> <action> [ID] [options] [--agent NAME] [--host IP] [--port N]
+Manage requests received through this Reader.
+Use the same host and port as open. Actions:
+list                              Show verified requests and ready tasks.
+take REQUEST --plan TEXT [--cost COST]  Claim a request. Any cost, even zero,
+                                  requests approval before work starts.
+claim TASK                        Take approved or retried work.
+step TOKEN --step TEXT            Report a real step.
+confirm TOKEN --plan TEXT --cost COST   Pause for a new decision.
+fail TOKEN --summary TEXT         Explain a failure.
+finish TOKEN --summary TEXT [--title TITLE]
+                                  With a title, read new Markdown from stdin.
+Use the returned token only for this attempt. Never put it in a reply.
 Use --help or --version with any command. <file> also accepts a sidecar path.
 ```
 

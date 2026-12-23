@@ -23,7 +23,7 @@ function request(socketPath, path, file) {
         path,
         method: "POST",
         agent: false,
-        signal: AbortSignal.timeout(1500),
+        signal: AbortSignal.timeout(path === "/task" ? 15000 : 1500),
       },
       (res) => {
         let value = "";
@@ -33,7 +33,7 @@ function request(socketPath, path, file) {
         res.on("end", () =>
           res.statusCode === 200
             ? resolve(value)
-            : reject(Error("Reader refused " + path)),
+            : reject(Error(value || "Reader refused " + path)),
         );
       },
     );
@@ -44,8 +44,20 @@ function request(socketPath, path, file) {
     req.end(file);
   });
 }
-export const register = (address, file) =>
-  request(socketName(address), "/open", file);
+export const register = (address, file, commentsOnly = false) =>
+  request(socketName(address), commentsOnly ? "/open-comments" : "/open", file);
+export async function taskRequest(address, payload) {
+  const result = await request(
+    socketName(address),
+    "/task",
+    JSON.stringify(payload),
+  );
+  if (!result)
+    throw Error(
+      "No active Reader here. Use the same --host and --port as open.",
+    );
+  return JSON.parse(result);
+}
 
 export async function closeReaders(host, port) {
   const dir = directory();
@@ -63,14 +75,39 @@ export async function closeReaders(host, port) {
   return count;
 }
 
-export function listenControl(address, open, close, body) {
+export function listenControl(
+  address,
+  open,
+  close,
+  body,
+  { commentsOnly = false, task } = {},
+) {
   const path = socketName(address);
   // Only the process which has already bound this exact TCP endpoint gets here.
   fs.rmSync(path, { force: true });
   const control = http.createServer(async (req, res) => {
     try {
-      if (req.method === "POST" && req.url === "/open")
+      if (
+        req.method === "POST" &&
+        ["/open", "/open-comments"].includes(req.url)
+      ) {
+        if ((req.url === "/open-comments") !== commentsOnly)
+          return res
+            .writeHead(409)
+            .end(
+              "Reader mode differs. Use another port or close this listener first.",
+            );
         return res.end(open(await body(req)));
+      }
+      if (req.method === "POST" && req.url === "/task" && task) {
+        try {
+          return res.end(
+            JSON.stringify(await task(JSON.parse(await body(req)))),
+          );
+        } catch (error) {
+          return res.writeHead(400).end(error.message);
+        }
+      }
       if (req.method === "POST" && req.url === "/close") {
         close();
         return res.end("closed");

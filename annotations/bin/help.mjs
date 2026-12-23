@@ -1,15 +1,17 @@
-export const version = "1.0.2";
+export const version = "1.1.0";
 export const commands = {
   open: [
-    "<file|folder> [--no-browser] [--port N] [--host IP] [--remote] [--allow-unsafe-host]",
+    "<file|folder> [--no-browser] [--comments-only] [--port N] [--host IP] [--remote] [--allow-unsafe-host]",
     "Start or reuse a Reader and print its URL.",
     `--no-browser        Skip launching the default browser.
+--comments-only     Disable tasks and source writes for this listener. Use a separate
+                    port if an existing listener has a different mode.
 --port N            Listen on this port (default PORT or 4871).
 --host IP           Bind to loopback or this computer's Tailscale IPv4
                     (default ANNOTATIONS_HOST or 127.0.0.1).
 --remote            Allow external HTTPS assets, including scripts, for this link.
 --allow-unsafe-host Permit other specific interfaces. HTTP may expose data and keys.
-Keep every link private. Each grants read/write access to the entire listener.`,
+Keep every link private. One link covers this listener, including work and approvals by default.`,
   ],
   close: [
     "[--host IP] [--port N]",
@@ -27,9 +29,24 @@ Keep every link private. Each grants read/write access to the entire listener.`,
     'Use - to read JSON from standard input.\nSupply an array like [{"id":"Q1","text":"An answer"}].\nOptional fields are detail, sources and suggestion ({old,new}). Agent defaults to Agent.',
   ],
   wait: [
-    "<file> [--agent NAME] [--timeout S]",
+    "<file> [--agent NAME] [--timeout S] [--host IP] [--port N]",
     'Wait for an open question, then print list JSON or {"timeout":true}.',
-    "Agent defaults to Agent. Timeout is in seconds (default 900). Questions settle for 2 seconds.",
+    "Agent defaults to Agent. Timeout is in seconds (default 900). Questions settle for 2 seconds. Approved or retried tasks also wake wait on the matching listener.",
+  ],
+  task: [
+    "<file> <action> [ID] [options] [--agent NAME] [--host IP] [--port N]",
+    "Manage requests received through this Reader.",
+    `Use the same host and port as open. Actions:
+list                              Show verified requests and ready tasks.
+take REQUEST --plan TEXT [--cost COST]  Claim a request. Any cost, even zero,
+                                  requests approval before work starts.
+claim TASK                        Take approved or retried work.
+step TOKEN --step TEXT            Report a real step.
+confirm TOKEN --plan TEXT --cost COST   Pause for a new decision.
+fail TOKEN --summary TEXT         Explain a failure.
+finish TOKEN --summary TEXT [--title TITLE]
+                                  With a title, read new Markdown from stdin.
+Use the returned token only for this attempt. Never put it in a reply.`,
   ],
   stats: ["<file>", "Print JSON counts by kind and question status."],
   export: [
