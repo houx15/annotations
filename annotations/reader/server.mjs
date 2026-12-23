@@ -277,7 +277,13 @@ export function serve(port, ip = loopback, allowUnsafeHost = false) {
                 .map((i) => ({
                   ...i,
                   thread: i.thread.map((m) =>
-                    m.role === "agent" ? { ...m, html: render(m.text) } : m,
+                    m.role === "agent"
+                      ? {
+                          ...m,
+                          html: render(m.text),
+                          detailHtml: m.detail ? render(m.detail) : null,
+                        }
+                      : m,
                   ),
                 })),
               ...(searchParams.get("digest") === data.documentHash

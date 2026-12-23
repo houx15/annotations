@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.2
+
+- Render Markdown in short answers and expanded details. Keep line breaks in questions and answers, and scroll wide tables and code within each card.
+
+简答和详情均支持 Markdown。提问与回答保留换行，宽表格和代码块可在卡片内横向滚动。
+
 ## v1.0.1
 
 - Keep Markdown passages and margin notes visible after export. Choose **Clean file** to resume annotation.

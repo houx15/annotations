@@ -241,6 +241,75 @@ iframe {
     serif;
   color: #475962;
 }
+.user-text {
+  white-space: pre-wrap;
+}
+.answer-body,
+.user-text {
+  font-size: 15px;
+  line-height: 1.7;
+}
+.answer-body {
+  margin: 0.45em 0 0.75em;
+}
+.answer-body :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.25em 0 0.45em;
+  font-size: 1.1em;
+  line-height: 1.4;
+  font-weight: 650;
+}
+.answer-body :is(p, ul, ol, blockquote, pre, table) {
+  margin: 0.8em 0;
+}
+.answer-body :is(ul, ol) {
+  padding-inline-start: 1.55em;
+}
+.answer-body li + li {
+  margin-top: 0.32em;
+}
+.answer-body blockquote {
+  border-inline-start: 3px solid #b5c4b8;
+  padding-inline-start: 0.85em;
+  color: #475962;
+}
+.answer-body > :first-child {
+  margin-top: 0;
+}
+.answer-body > :last-child {
+  margin-bottom: 0;
+}
+.answer-body :is(pre, table, .katex-display) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
+.answer-body :is(th, td) {
+  white-space: nowrap;
+  padding: 6px 9px;
+  font-size: 0.92em;
+}
+.answer-body pre {
+  padding: 12px;
+  line-height: 1.55;
+  border-radius: 6px;
+}
+.answer-body :not(pre) > code {
+  background: #f3f6f4;
+  padding: 0.1em 0.25em;
+  border-radius: 3px;
+  font-size: 0.9em;
+}
+.card summary {
+  list-style: revert;
+  font-weight: 600;
+  padding: 4px 0;
+}
+.card .source {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+}
 .card button {
   color: var(--ink);
   padding: 4px 7px;
@@ -439,7 +508,6 @@ main.closed {
     margin-bottom: 20px;
   }
   article table,
-  .card table,
   article .katex-display {
     display: block;
     max-width: 100%;

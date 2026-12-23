@@ -10,7 +10,7 @@ description: Answer the questions the user has attached to passages of a Markdow
 3. **Answer each item.** Rules:
    - Answer the question asked about that passage, in the language of the question.
    - Use the document, its section, and everything you can reach: your own session context, the code, data and sources the document was built from. Prefer checking over recalling; cite where the answer comes from in `sources` (file:line, URL or table name).
-   - Keep `text` to what the user needs to understand the passage (normally ≤ 120 words or ≤ 200 Chinese characters). Put supporting detail in `detail`.
+   - Keep `text` to what the user needs to understand the passage (normally ≤ 120 words or ≤ 200 Chinese characters). Put supporting detail in `detail`. Write long details as short Markdown paragraphs separated by blank lines. Use descriptive headings, bullet lists for related points and numbered lists for steps. Put each source in its own `sources` entry.
    - If the answer depends on something you cannot check, say so plainly.
    - If the user asks for a change in wording, or your answer shows the passage is wrong, add `suggestion: {old, new}` where `old` is exact text inside the anchored passage. Never edit the document file yourself.
    - For follow-ups, read the whole thread and answer only the newest user message.

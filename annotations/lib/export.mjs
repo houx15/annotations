@@ -4,6 +4,7 @@ import { block, escapeHTML, htmlSpans, markdownRange } from "./range.mjs";
 import { Diff } from "../reader/vendor/libraries.mjs";
 const compact = (s) =>
   escapeHTML(s.replace(/\s+/g, " "))
+    .replaceAll("![", "!&#91;")
     .replaceAll("~~}", "~&#126;}")
     .replaceAll("{==", "&#123;==")
     .replaceAll("==}", "==&#125;");
@@ -77,13 +78,25 @@ function htmlThread(item, quote = false) {
     "</aside>"
   );
 }
+// Keep every detail in its own single-line comment, even when the
+// reply contains blank lines, block syntax or literal marker delimiters.
 function comments(item) {
   return messages(item)
     .map(
-      ({ label, suggestion }) =>
+      ({ label, detail, suggestion }) =>
         "{>>" +
         compact(label) +
         "<<}" +
+        (detail
+          ? "{>>**A" +
+            item.id.slice(1) +
+            " detail** " +
+            detail
+              .split(/\r\n?|\n/)
+              .map(compact)
+              .join("<br>") +
+            "<<}"
+          : "") +
         (suggestion
           ? "{>>Suggest: " +
             compact(suggestion.old) +
@@ -168,17 +181,6 @@ function additions(source, doc, data) {
             comments(item) +
             (boundary == null ? "" : "\n\n"),
         );
-      for (const m of item.thread)
-        if (m.detail)
-          insert(
-            end,
-            "\n\n> **A" +
-              item.id.slice(1) +
-              " detail** " +
-              compact(m.detail) +
-              "\n",
-            2,
-          );
     }
   }
   if (html) {

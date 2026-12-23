@@ -6,7 +6,12 @@ import { execFileSync, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { serve } from "../../annotations/reader/server.mjs";
 import { fixtures, passage } from "../scenarios.mjs";
-import { read } from "../../annotations/lib/sidecar.mjs";
+import {
+  answer,
+  change,
+  read,
+  transaction,
+} from "../../annotations/lib/sidecar.mjs";
 const port = 19000 + (process.pid % 20000);
 let server;
 test.beforeAll(() => {
@@ -857,4 +862,143 @@ test("CLI export preserves the open Markdown view and clean resumes annotation",
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+async function openAnswer(page, { text, detail, sources }, remote = false) {
+  const file = test.info().outputPath("report.md");
+  fs.writeFileSync(file, "Rainfall rose this week.");
+  await transaction(file, (data, _, doc) =>
+    change(data, doc, {
+      action: "ask",
+      digest: data.documentHash,
+      start: 0,
+      end: 8,
+      text: "**Why?**\n<em>How much?</em>",
+    }),
+  );
+  await answer(file, [{ id: "Q1", text, detail, sources }], "Assistant");
+  const sidecar = fs.readFileSync(file + ".annotations.json", "utf8");
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    cli,
+    "open",
+    file,
+    "--no-browser",
+    "--port",
+    port,
+    "--host",
+    "127.0.0.1",
+    ...(remote ? ["--remote"] : []),
+  ]);
+  await page.goto(stdout.trim());
+  if (page.viewportSize().width <= 740) await page.locator("#notes").click();
+  const card = page.locator("#Q1");
+  await card.locator("summary").click();
+  await expect(card.locator("details")).toHaveAttribute("open", "");
+  expect(fs.readFileSync(file + ".annotations.json", "utf8")).toEqual(sidecar);
+  return card;
+}
+
+test("Long answers preserve Markdown, plain lines and local scrolling at phone and desktop widths", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const plain = "一、降水\n• 周一有雨\n• 周三有雨\n二、气温\n1.转凉\n2.回暖";
+  const markdown = [
+    "### Weekly totals",
+    "First **paragraph** with `code`.\nSecond line.",
+    "- North\n- South",
+    "1. Check\n2. Record",
+    "> Read the [notes](https://example.org/notes).",
+    "| Station | Monday rainfall | Wednesday rainfall | Monthly cumulative rainfall |\n|---|---:|---:|---:|\n| West | 12 | 20 | 100 |",
+    "~~~js\nconst total = " + "daily + ".repeat(14) + "0;\n~~~",
+    plain,
+  ].join("\n\n");
+  const card = await openAnswer(page, {
+    text: markdown,
+    detail: markdown,
+    sources: ["Table 2", "https://example.org/" + "long".repeat(40)],
+  });
+  const user = card.locator(".user-text");
+  expect(await user.innerText()).toBe("**Why?**\n<em>How much?</em>");
+  await expect(user.locator("strong,em")).toHaveCount(0);
+  await expect(card.locator(".answer-body")).toHaveCount(2);
+  for (const body of await card.locator(".answer-body").all()) {
+    await expect(body.locator("h3")).toHaveText("Weekly totals");
+    await expect(body.locator("strong")).toHaveText("paragraph");
+    await expect(body.locator("p code")).toHaveText("code");
+    await expect(body.locator("ul li")).toHaveText(["North", "South"]);
+    await expect(body.locator("ol li")).toHaveText(["Check", "Record"]);
+    await expect(body.locator("blockquote a")).toHaveAttribute(
+      "href",
+      "https://example.org/notes",
+    );
+    await expect(body.locator("blockquote a")).toHaveAttribute(
+      "rel",
+      "noopener noreferrer",
+    );
+    await expect(body.locator("table td")).toHaveCount(4);
+    await expect(body.locator("pre code")).toContainText("const total");
+    expect(await body.innerText()).toContain("with code.\nSecond line.");
+    expect(await body.innerText()).toContain(plain);
+  }
+  await expect(card.locator(".source")).toHaveCount(2);
+  await expect(card.locator(".source").first()).toHaveCSS("display", "block");
+  await expect(card.locator(".source a")).toHaveAttribute("target", "_blank");
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const selector of ["body", "#margin", "#Q1", ".answer-body"]) {
+      expect(
+        await page
+          .locator(selector)
+          .evaluateAll((nodes) =>
+            nodes.every((n) => n.scrollWidth <= n.clientWidth),
+          ),
+      ).toBe(true);
+    }
+    for (const box of await card.locator("table,pre").all()) {
+      expect(
+        await box.evaluate((n) => {
+          n.scrollLeft = 40;
+          return n.scrollLeft;
+        }),
+      ).toBeGreaterThan(0);
+    }
+  }
+});
+
+test("Both answer fields keep raw HTML inert and never request images even when the document allows HTTPS", async ({
+  page,
+}) => {
+  const requests = [];
+  await page.route("https://example.org/**", (route) => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  const unsafe = [
+    "<script>window.answerRan=true</script>",
+    "<style>body { display:none }</style>",
+    '<img src="https://example.org/photo" onerror="window.answerRan=true">',
+    "<details open><summary>Raw</summary></details><mark>test</mark><br>",
+    "[bad](javascript:alert(1))",
+    "![chart](https://example.org/tracker.png)",
+    "![<em>alt text</em>](https://example.org/image)",
+    "[notes](https://example.org/notes)",
+  ].join("\n\n");
+  const card = await openAnswer(page, { text: unsafe, detail: unsafe }, true);
+  await expect(page.locator("#remote")).toBeChecked();
+  await expect(card.locator(".answer-body")).toHaveCount(2);
+  for (const body of await card.locator(".answer-body").all()) {
+    await expect(
+      body.locator("img,script,style,details,mark,em,br,[onerror],[style]"),
+    ).toHaveCount(0);
+    await expect(body.locator("a")).toHaveCount(1);
+    await expect(body.locator("a")).toHaveAttribute(
+      "href",
+      "https://example.org/notes",
+    );
+    await expect(body).toContainText("<script>");
+    await expect(body).toContainText("<em>alt text</em>");
+  }
+  expect(await page.evaluate(() => window.answerRan)).toBeUndefined();
+  expect(requests).toEqual([]);
 });

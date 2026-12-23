@@ -52,7 +52,15 @@ for (const type of ["code_block", "fence", "math_block"]) {
         '<$1 data-lines="' + tokens[i].attrGet("data-lines") + '"',
       );
 }
-export const render = (source) => md.render(source);
+// Reply formatting must never affect document offsets or inherit the
+// document's HTML exceptions and permission to load remote assets.
+const replies = new MarkdownIt({ breaks: true })
+  .use(footnote)
+  .use(tasks)
+  .use(math);
+replies.renderer.rules.image = (tokens, i) =>
+  replies.utils.escapeHtml(tokens[i].content);
+export const render = (source) => replies.render(source);
 export function extract(source, type = "markdown") {
   const env = { document: true };
   const html = type === "markdown" ? md.render(source, env) : source;

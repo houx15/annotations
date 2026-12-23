@@ -232,3 +232,66 @@ test("Markdown export keeps original anchors and context, including older export
   await transfer(file, "clean");
   assert.equal(fs.readFileSync(file, "utf8"), source + "New line\n");
 });
+
+test("Multi-paragraph details stay inside export markers without changing surrounding blocks", async (t) => {
+  const dir = fs.mkdtempSync(os.tmpdir() + "/details-");
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const file = dir + "/observations.md";
+  const source =
+    [
+      "- First row\n- Second row",
+      "| Site | Sum |\n| --- | --- |\n| West | 42 |",
+      "~~~js\nconst visits = 42;\n~~~",
+      "A short note.",
+    ].join("\n\n") + "\n";
+  fs.writeFileSync(file, source);
+  const detail = [
+    "Opening paragraph.\nNext line.",
+    "## Details",
+    "1. Count\n2. Compare",
+    "| Site | Sum |\n| --- | --- |\n| West | 42 |",
+    "~~~\nconst example = 1;\n~~~",
+    "Literal <<} and {>> markers.\n![chart](https://example.org/chart.png)",
+    "Final paragraph.",
+  ].join("\n\n");
+  const ids = await transaction(file, (data, _, doc) =>
+    ["First row", "West", "const visits", "short note"].map((quote) => {
+      const start = doc().plain.indexOf(quote);
+      return change(data, doc, {
+        action: "ask",
+        text: "Why?",
+        digest: data.documentHash,
+        start,
+        end: start + quote.length,
+      }).id;
+    }),
+  );
+  await answer(
+    file,
+    ids.map((id) => ({ id, text: "See the counts.", detail })),
+    "Assistant",
+  );
+  await transfer(file, "export");
+  const marked = fs.readFileSync(file, "utf8");
+  const comments = marked.match(/\{>>\*\*A\d+ detail\*\* .*?<<\}/g);
+  assert.equal(comments.length, ids.length);
+  for (const comment of comments) {
+    assert.match(
+      comment,
+      /Opening paragraph\.<br>Next line\.<br><br>## Details/,
+    );
+    assert.match(comment, /Final paragraph\.<<\}$/);
+  }
+  const html = extract(marked).html;
+  assert.doesNotMatch(html, /<img/);
+  for (const tag of ["ul", "table", "pre"]) {
+    const blocks = (s) =>
+      s
+        .replace(/ data-lines="[^"]*"/g, "")
+        .match(new RegExp("<" + tag + ">[\\s\\S]*?</" + tag + ">", "g"));
+    assert.deepEqual(blocks(html), blocks(extract(source).html));
+  }
+  await transfer(file, "clean");
+  assert.equal(fs.readFileSync(file, "utf8"), source);
+  assert.equal((await list(file, true)).items[0].thread[1].detail, detail);
+});

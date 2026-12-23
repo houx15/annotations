@@ -562,7 +562,7 @@ function layout() {
     margin.style.minHeight = "";
     return;
   }
-  let y = margin.querySelector("h3")?.offsetHeight + 36 || 18;
+  let y = margin.querySelector(":scope > h3")?.offsetHeight + 36 || 18;
   for (const card of margin.querySelectorAll(".card")) {
     if (card.classList.contains("after-orphans")) y += 34;
     const top = tops[card.id] ?? 0;
@@ -576,6 +576,15 @@ function layout() {
   margin.style.minHeight = y + "px";
 }
 const resize = new ResizeObserver(layout);
+function answerBody(html) {
+  const body = el("div", null, "answer-body");
+  body.innerHTML = html;
+  for (const link of body.querySelectorAll("a[href]")) {
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+  }
+  return body;
+}
 function cardFor(item) {
   const { id, kind, anchor, status, thread } = item;
   const card = el("div", null, "card");
@@ -613,33 +622,27 @@ function cardFor(item) {
     send({ kind: "jump", id });
   };
   for (const [index, m] of thread.entries()) {
-    if (m.role === "user") card.append(el("p", m.text));
+    if (m.role !== "agent") card.append(el("p", m.text, "user-text"));
     else {
-      const answer = el("div");
-      answer.innerHTML = m.html;
-      for (const link of answer.querySelectorAll("a[href]")) {
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-      }
       card.append(
         el("small", m.agent + " · " + new Date(m.at).toLocaleTimeString()),
-        answer,
+        answerBody(m.html),
       );
-      if (m.detail) {
+      if (m.detailHtml) {
         const more = el("details");
-        more.append(el("summary", t("More", "详情")), el("div", m.detail));
+        more.append(el("summary", t("More", "详情")), answerBody(m.detailHtml));
         card.append(more);
       }
       for (const src of m.sources || []) {
-        const ref = el("small", src);
-        if (/^https?:\/\//.test(src)) {
+        const ref = el("small", src, "source");
+        if (/^https?:\/\//i.test(src.trim())) {
           const a = el("a", src);
           a.href = src;
           a.target = "_blank";
-          a.rel = "noopener";
+          a.rel = "noopener noreferrer";
           ref.replaceChildren(a);
         }
-        card.append(ref, el("br"));
+        card.append(ref);
       }
       if (m.suggestion) suggestion(card, item, index);
     }
