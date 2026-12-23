@@ -25,7 +25,9 @@ function localKey(create) {
     stat.mode & 0o077 ||
     stat.size !== 32
   )
-    throw Error("Unsafe local result key");
+    throw Error(
+      `Unsafe local result key: ${file} (expected owner-only regular file, mode 0600) / 请检查密钥文件和权限 0600`,
+    );
   return fs.readFileSync(file);
 }
 function directory(parent, create) {
@@ -67,8 +69,8 @@ function sign(key, parent, item, task, result) {
     )
     .digest("hex");
 }
-// Check even historical cards before projecting them into the Reader. File
-// identity and content are checked separately when the card is opened.
+// Identity and digest are creation metadata in the signed v1 record.
+// A card follows edits and atomic replacement at the authenticated name.
 export function authenticCard(parent, item, task) {
   try {
     return (
@@ -83,7 +85,9 @@ export function authenticCard(parent, item, task) {
 export function line(value, limit = 180) {
   const text = required(value).trim();
   if (text.length > limit || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text))
-    throw Error("Use one short line");
+    throw Error(
+      `Use one short line (max ${limit} characters) / 请用一行，最多 ${limit} 字`,
+    );
   return text;
 }
 export function createResult(parent, item, task, { title, summary, markdown }) {
@@ -91,11 +95,15 @@ export function createResult(parent, item, task, { title, summary, markdown }) {
   summary = line(summary);
   required(markdown);
   if (
-    /[/\\:*?"<>|]|^\.|\.$/u.test(title.normalize("NFKC")) ||
-    Buffer.byteLength(title) > 180 ||
+    /[/\\:*?"<>|]|^\.|\.$/u.test(
+      title.replace(/[：？]/g, "_").normalize("NFKC"),
+    ) ||
+    Buffer.byteLength(title) > 210 ||
     markdown.includes("\0")
   )
-    throw Error("Use a short title without path characters and plain Markdown");
+    throw Error(
+      "Use plain Markdown and a title up to 70 characters without path characters / 标题最多 70 字，请勿使用路径符号",
+    );
   const key = localKey(true);
   const dir = directory(parent, true);
   for (let n = 1; n <= 1000; n++) {
@@ -139,7 +147,7 @@ export function createResult(parent, item, task, { title, summary, markdown }) {
 // them after waiting for a sidecar lock, including for subsequent page loads.
 export function resolveResults(root, ids) {
   if (!ids.length) return { file: root };
-  if (ids.length > 16) throw Error("Too many nested results");
+
   let file = root,
     origin;
   const key = localKey(false);
@@ -163,12 +171,8 @@ export function resolveResults(root, ids) {
     )
       throw Error("Invalid result");
     file = path.join(directory(parent, false), result.name);
-    if (
-      identity(fs.lstatSync(file, { bigint: true })) !== result.identity ||
-      fs.realpathSync(file) !== file ||
-      hash(fs.readFileSync(file)) !== result.digest
-    )
-      throw Error("Result changed");
+    identity(fs.lstatSync(file, { bigint: true }));
+    if (fs.realpathSync(file) !== file) throw Error("Invalid result path");
     origin = {
       document: path.basename(parent),
       id: item.id,
@@ -176,4 +180,40 @@ export function resolveResults(root, ids) {
     };
   }
   return { file, origin };
+}
+
+// Only follow signed cards. A missing result must not hide sibling questions.
+export function* documents(root) {
+  const pending = [{ file: root, ids: [] }],
+    seen = new Set();
+  for (const { file, ids } of pending) {
+    if (seen.has(file)) continue;
+    seen.add(file);
+    let items;
+    const verify = () => {
+      if (resolveResults(root, ids).file !== file)
+        throw Error("Invalid result");
+    };
+    try {
+      verify();
+      items = read(file).items;
+    } catch (error) {
+      if (!ids.length) throw error;
+      continue;
+    }
+    yield { file, items, verify };
+    for (const item of items) {
+      if (item.deleted) continue;
+      for (const m of item.thread) {
+        const id = m.task?.result?.id;
+        if (!id || m.role !== "agent") continue;
+        try {
+          const result = resolveResults(file, [id]);
+          pending.push({ file: result.file, ids: [...ids, id] });
+        } catch {
+          /* Invalid or unavailable card. */
+        }
+      }
+    }
+  }
 }

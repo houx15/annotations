@@ -17,7 +17,7 @@ export function typeOf(file) {
   throw Error("Expected a Markdown or HTML document");
 }
 export function atomic(file, text) {
-  const temp = file + "." + randomUUID() + ".tmp";
+  const temp = path.join(path.dirname(file), "." + randomUUID() + ".tmp");
   try {
     fs.writeFileSync(temp, text, {
       flag: "wx",
@@ -135,9 +135,13 @@ export async function transaction(
         if (count > 1) anchor.occurrences = count;
       }
     }
-    const result = update(data, source, doc, diskSource);
+    const commits = [];
+    const result = update(data, source, doc, diskSource, (fn) =>
+      commits.push(fn),
+    );
     if (!readOnly && JSON.stringify(data) !== before)
       atomic(side(file), JSON.stringify(data, null, 2) + "\n");
+    for (const commit of commits) commit();
     return result;
   } finally {
     fs.rmSync(lock, { force: true });
@@ -211,31 +215,35 @@ export function change(
   }
   return item;
 }
-export function list(file, all = false) {
-  return transaction(file, (data, source, doc) => ({
-    document: file,
-    type: data.documentType,
-    items: data.items
-      .filter((i) => !i.deleted && (all || i.status === "open"))
-      .map((item) => {
-        const { quote, section, start, end, state } = item.anchor;
-        const { plain } = doc();
-        return {
-          ...item,
-          quote,
-          section,
-          paragraph:
-            state === "orphaned"
-              ? ""
-              : plain.slice(
-                  plain.lastIndexOf("\n", start - 1) + 1,
-                  plain.indexOf("\n", end) < 0
-                    ? plain.length
-                    : plain.indexOf("\n", end),
-                ),
-        };
-      }),
-  }));
+export function list(file, all = false, verify) {
+  return transaction(
+    file,
+    (data, source, doc) => ({
+      document: file,
+      type: data.documentType,
+      items: data.items
+        .filter((i) => !i.deleted && (all || i.status === "open"))
+        .map((item) => {
+          const { quote, section, start, end, state } = item.anchor;
+          const { plain } = doc();
+          return {
+            ...item,
+            quote,
+            section,
+            paragraph:
+              state === "orphaned"
+                ? ""
+                : plain.slice(
+                    plain.lastIndexOf("\n", start - 1) + 1,
+                    plain.indexOf("\n", end) < 0
+                      ? plain.length
+                      : plain.indexOf("\n", end),
+                  ),
+          };
+        }),
+    }),
+    { verify },
+  );
 }
 export function answer(file, answers, agent) {
   if (!Array.isArray(answers)) throw Error("Expected an array of answers");
@@ -316,6 +324,7 @@ export function stats(data) {
   return counts;
 }
 export async function wait(file, agent, seconds, ready) {
+  const { documents } = await import("../reader/results.mjs");
   const until = Date.now() + seconds * 1000;
   let heartbeat = 0,
     stopped = false;
@@ -332,23 +341,29 @@ export async function wait(file, agent, seconds, ready) {
         });
         heartbeat = Date.now();
       }
-      const { items } = read(file);
-      if (
-        ready &&
-        items.some((i) => i.thread.some((m) => m.task?.state === "ready"))
-      ) {
-        const tasks = await ready();
-        if (tasks.length) return { ...(await list(file)), ready: tasks };
-      }
-      if (
-        items.some(
-          (i) =>
-            !i.deleted &&
-            i.status === "open" &&
-            Date.now() - Date.parse(i.thread.at(-1).at) >= 2000,
+      for (const { file: target, items, verify } of documents(file)) {
+        const ids = items.flatMap((i) =>
+          i.deleted || i.status === "resolved"
+            ? []
+            : i.thread
+                .filter((m) => m.task?.state === "ready")
+                .map((m) => m.task.id),
+        );
+        if (ready && ids.length) {
+          const tasks = await ready(target, ids);
+          if (tasks.length)
+            return { ...(await list(target, false, verify)), ready: tasks };
+        }
+        if (
+          items.some(
+            (i) =>
+              !i.deleted &&
+              i.status === "open" &&
+              Date.now() - Date.parse(i.thread.at(-1).at) >= 2000,
+          )
         )
-      )
-        return await list(file);
+          return await list(target, false, verify);
+      }
       await delay(100);
     }
     return { timeout: true };

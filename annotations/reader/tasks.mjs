@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { transaction, now } from "../lib/sidecar.mjs";
+import { transaction, now, read } from "../lib/sidecar.mjs";
 import { authenticCard, createResult, line } from "./results.mjs";
 
 const quietAfter = 15 * 60 * 1000;
@@ -18,17 +18,19 @@ const silent = (task) =>
 export function taskBoard(commentsOnly = false) {
   const receipts = new Map(),
     jobs = new Map();
-  function mark(file, item, verify) {
+  function mark(file, item, verify, afterSave) {
     if (commentsOnly) return;
     const message = item.thread.at(-1);
     message.requestId = randomUUID();
-    receipts.set(message.requestId, {
-      file,
-      id: item.id,
-      index: item.thread.length - 1,
-      message: { ...message },
-      verify,
-    });
+    afterSave(() =>
+      receipts.set(message.requestId, {
+        file,
+        id: item.id,
+        index: item.thread.length - 1,
+        message: { ...message },
+        verify,
+      }),
+    );
   }
   function valid(file, item, message) {
     const receipt = receipts.get(message?.requestId);
@@ -53,25 +55,50 @@ export function taskBoard(commentsOnly = false) {
       !item.deleted
     );
   }
-  function view(file, item, message) {
+  function changed(job, data, item) {
+    return (
+      ["approval", "ready"].includes(job.message.task.state) &&
+      !currentApproval(job, data, item)
+    );
+  }
+  function view(file, item, message, data) {
     const task = message.task;
     if (!task) return null;
     if (!active(file, item, message)) {
       if (authenticCard(file, item, task))
         return { ...task, interactive: false };
       if (["approval", "ready", "running"].includes(task.state))
-        return { state: "expired", plan: task.plan, interactive: false };
+        return {
+          state: item.status === "resolved" ? "cancelled" : "expired",
+          plan: task.plan,
+          interactive: false,
+        };
+      if (["done", "failed", "cancelled"].includes(task.state))
+        return {
+          state: task.state,
+          plan: task.plan,
+          step: task.step,
+          error: task.error,
+          interactive: false,
+        };
       return null;
     }
     return {
       ...task,
       interactive: true,
-      state: silent(task) ? "quiet" : task.state,
+      state: changed(jobs.get(task.id), data, item)
+        ? "changed"
+        : silent(task)
+          ? "quiet"
+          : task.state,
       quietAt:
         task.state === "running"
           ? Date.parse(task.updatedAt) + quietAfter
           : undefined,
     };
+  }
+  function verified(file, item) {
+    return item.thread.filter((m) => valid(file, item, m)).map((m) => m.text);
   }
   function queue(file, data) {
     const requests = [],
@@ -84,7 +111,13 @@ export function taskBoard(commentsOnly = false) {
         valid(file, item, m) &&
         !receipts.get(m.requestId).taken
       )
-        requests.push({ id: item.id, requestId: m.requestId, text: m.text });
+        requests.push({
+          id: item.id,
+          requestId: m.requestId,
+          text: m.text,
+          messages: verified(file, item),
+          inResult: !!receipts.get(m.requestId).verify,
+        });
       for (const msg of item.thread) {
         if (
           msg.task?.state === "ready" &&
@@ -128,39 +161,59 @@ export function taskBoard(commentsOnly = false) {
       .filter(Boolean)
       .join(" · ");
     job.message = structuredClone(message);
+    job.afterSave(() => {
+      delete job.afterSave;
+      jobs.set(task.id, job);
+      receipts.get(task.requestId).taken = true;
+    });
     return {
       taskId: task.id,
       state,
       plan: task.plan,
       cost: task.cost,
       request: receipts.get(task.requestId).message.text,
+      inResult: !!receipts.get(task.requestId).verify,
       token: job.token,
       result: task.result?.name,
     };
   }
-  function find(file, data, id) {
+  function find(file, data, id, afterSave) {
     const job = jobs.get(id);
     const item = data.items.find((i) => i.id === job?.itemId);
     const message = item?.thread[job?.index];
     if (!job || !item || !active(file, item, message)) stale();
     receipts.get(message.task.requestId).verify?.();
-    return { job, item, message, task: message.task };
+    return { job: { ...job, afterSave }, item, message, task: message.task };
   }
-  function decide(file, data, { action, taskId, revision, digest }) {
+  function decide(file, data, { action, taskId, revision, digest }, afterSave) {
     if (commentsOnly) stale();
-    const { job, item, message, task } = find(file, data, taskId);
+    const { job, item, message, task } = find(file, data, taskId, afterSave);
     if (task.revision !== revision || digest !== data.documentHash) stale();
-    if (action === "retry") {
-      if (!silent(task) && task.state !== "failed") stale();
+    if (
+      action === "decline" &&
+      ["approval", "ready", "running"].includes(task.state)
+    )
+      return update(job, message, "cancelled", { step: null });
+    if (action === "retry" || action === "review") {
+      if (
+        action === "review"
+          ? !changed(job, data, item)
+          : !silent(task) && task.state !== "failed"
+      )
+        stale();
       job.digest = data.documentHash;
       job.threadLength = item.thread.length;
-      return update(job, message, task.cost ? "approval" : "ready", {
-        step: null,
-        error: null,
-      });
+      return update(
+        job,
+        message,
+        action === "review" || task.cost ? "approval" : "ready",
+        {
+          step: null,
+          error: null,
+        },
+      );
     }
     if (task.state !== "approval") stale();
-    if (action === "decline") return update(job, message, "cancelled");
     if (action !== "approve" || !currentApproval(job, data, item)) stale();
     return update(job, message, "ready");
   }
@@ -179,7 +232,7 @@ export function taskBoard(commentsOnly = false) {
     if (commentsOnly) throw Error("Comments only / 仅批注");
     return transaction(
       file,
-      (data) => {
+      (data, source, doc, disk, afterSave) => {
         if (op === "list") return queue(file, data);
         if (data.export) throw Error("Clean the export first");
         if (op === "take") {
@@ -210,6 +263,7 @@ export function taskBoard(commentsOnly = false) {
             task,
           };
           const job = {
+            afterSave,
             file,
             itemId: item.id,
             index: item.thread.length,
@@ -217,14 +271,12 @@ export function taskBoard(commentsOnly = false) {
             digest: data.documentHash,
           };
           if (!task.cost) job.token = randomUUID();
-          receipt.taken = true;
-          jobs.set(task.id, job);
           item.status = "answered";
           item.thread.push(message);
           return update(job, message, task.cost ? "approval" : "running");
         }
         if (op === "claim") {
-          const { job, item, message, task } = find(file, data, id);
+          const { job, item, message, task } = find(file, data, id, afterSave);
           if (task.state !== "ready" || !currentApproval(job, data, item))
             stale();
           message.agent = line(agent, 80);
@@ -233,7 +285,12 @@ export function taskBoard(commentsOnly = false) {
         }
         const entry = [...jobs].find(([, j]) => j.token && j.token === id);
         if (!entry) stale();
-        const { job, item, message, task } = find(file, data, entry[0]);
+        const { job, item, message, task } = find(
+          file,
+          data,
+          entry[0],
+          afterSave,
+        );
         if (task.state !== "running") stale();
         switch (op) {
           case "step":
@@ -271,5 +328,23 @@ export function taskBoard(commentsOnly = false) {
       { readOnly: op === "list" },
     );
   }
-  return { mark, command, decide, view };
+  function pending() {
+    for (const job of jobs.values()) {
+      if (!["approval", "ready", "running"].includes(job.message.task.state))
+        continue;
+      try {
+        const item = read(job.file).items.find((i) => i.id === job.itemId);
+        if (item && active(job.file, item, item.thread[job.index])) return true;
+      } catch {
+        /* Removed document. */
+      }
+    }
+    return false;
+  }
+  // Polling by wait is passive. Only an explicit task command resets idle time.
+  async function poll(file, ids) {
+    if (!ids.some((id) => jobs.get(id)?.file === file)) return;
+    return (await command({ file, op: "list" })).ready;
+  }
+  return { mark, command, decide, view, pending, poll };
 }

@@ -78,9 +78,9 @@ The full URL contains a private key, even on loopback. Keep it out of shared cha
 
 Write “Compare the two weekends and make a one-page staffing brief” in **Ask** or a follow-up. Have your agent answer annotations once or as you go. It posts a one-line plan before starting. You can ask other questions while it works. A single agent answers between steps or when it finishes. The Reader never starts a model itself.
 
-The agent may research, inspect project material read-only and write a new Markdown file. It must ask before editing the original or code, running an experiment or spending money. Check the action and cost in the thread and tap **Approve** or **Decline**. About 15 minutes without a new step offers **Retry**. A late answer still counts until you retry. For paid work, check whether anything was charged before trying again.
+The agent may research, inspect project material read-only, write a new Markdown file and revise that result when you ask inside its card. It must ask before editing the original or code, running an experiment or spending money. Check the action and cost in the thread and tap **Approve** or **Decline**. If the document or conversation changes, choose **Review again** and check the plan and amount before approving. About 15 minutes without a new step offers **Retry**. A late answer still counts until you retry. For paid work, check whether anything was charged before trying again.
 
-Tap a result card to read and annotate the new document in the same tab. **Back to** returns to the passage or its saved quote if the text disappeared. For `report.md`, a brief titled “Weekend staffing” lives at `report-notes/Weekend staffing.md`. A duplicate gets `-2` and so on. The card opens the original result for annotation. To edit or export that document, open its file separately. Changing or replacing it invalidates the card.
+Tap a result card to read and annotate the new document in the same tab. **Back to** returns to the passage or its saved quote if the text disappeared. For `report.md`, a brief titled “Weekend staffing” lives at `report-notes/Weekend staffing.md`. A duplicate gets `-2` and so on. The card follows the filename through edits and replacements. You can edit the result and accept suggestions there. Waiting on the original also picks up questions and approvals in nested results.
 
 [Another answer during a task](docs/images/task-desktop.png) · [Result card on a phone](docs/images/task-phone.png) · [Follow-up in the new document](docs/images/task-follow-up.png)
 
@@ -97,7 +97,7 @@ annotations open report.md --host "$ip" --port 4872 --no-browser
 
 Open the **full printed link**, including the fragment, on the phone. Long-press a passage, tap **Ask**, then tap **Notes** for replies. Keep the link out of logs, screenshots and issues. Anyone who can reach the listener and has the link can **read and edit every document opened on that address and port**. Tailscale encrypts the HTTP traffic between peers. Use the IP directly. MagicDNS, proxies and Tailscale IPv6 are unsupported.
 
-Closing a tab leaves the server running. Revoke the links with `annotations close --host "$ip" --port 4872`. All listeners expire after two hours without an authenticated request or local open. `annotations close` without filters stops all your loopback and network Readers and revokes their links.
+Closing a tab leaves the server running. Revoke the links with `annotations close --host "$ip" --port 4872`. The Reader closes after two idle hours, or 24 hours from the last action with a waiting, approved or running task. Authenticated requests, local opens and task commands reset the timer. After reopening, **Send again** resubmits an expired request. `annotations close` without filters stops all your loopback and network Readers and revokes their links.
 
 ## Privacy and network access
 
@@ -109,7 +109,7 @@ Closing a tab leaves the server running. Revoke the links with `annotations clos
 
 Only questions and follow-ups received by this running Reader can start work. Imported or older comments can still be answered. After a restart, ask again to request work. The skill limits project reading to the containing Git repository or the document folder, excluding credentials, hidden entries and links outside it. These are instructions for an agent with its host’s permissions. The Reader enforces task admission, decisions, output paths and card targets. It does not sandbox an agent.
 
-The first document result creates a local signing key in `~/.local/share/annotations/result-key` so cards can reopen after a restart. Keep it private. Losing the key or moving projects between computers leaves the Markdown files readable directly. Older Readers show task summaries as ordinary answers, without cards or controls. New fields are optional in sidecar v1. Back up the sidecar before downgrading because older writers may discard fields.
+The first document result creates a local signing key in `~/.local/share/annotations/result-key` so cards can reopen after a restart. Keep it private. Losing the key or moving projects between computers leaves the Markdown files readable directly. Close and reopen older listeners after an upgrade and use the new link. Older Readers show task summaries as ordinary answers, without cards or controls. New fields are optional in sidecar v1. Back up the sidecar before downgrading because older writers may discard fields.
 
 ## FAQ and troubleshooting
 

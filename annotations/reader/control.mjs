@@ -15,6 +15,8 @@ function socketName({ host, port }) {
   return directory() + "/" + port + "-" + host + ".sock";
 }
 
+const oldReader =
+  "This Reader is from an older version. Close it and open again. / 阅读器版本较旧，请关闭后重新打开。";
 function request(socketPath, path, file) {
   return new Promise((resolve, reject) => {
     const req = http.request(
@@ -30,11 +32,18 @@ function request(socketPath, path, file) {
         res.setEncoding("utf8");
         res.on("data", (s) => (value += s));
         res.on("error", reject);
-        res.on("end", () =>
-          res.statusCode === 200
-            ? resolve(value)
-            : reject(Error(value || "Reader refused " + path)),
-        );
+        res.on("end", () => {
+          if (res.statusCode !== 200)
+            return reject(
+              Error(
+                value ||
+                  (["/task", "/open-tasks", "/open-comments"].includes(path)
+                    ? oldReader
+                    : "Reader refused " + path),
+              ),
+            );
+          resolve(value);
+        });
       },
     );
     req.on("error", (e) => {
@@ -45,7 +54,11 @@ function request(socketPath, path, file) {
   });
 }
 export const register = (address, file, commentsOnly = false) =>
-  request(socketName(address), commentsOnly ? "/open-comments" : "/open", file);
+  request(
+    socketName(address),
+    commentsOnly ? "/open-comments" : "/open-tasks",
+    file,
+  );
 export async function taskRequest(address, payload) {
   const result = await request(
     socketName(address),
@@ -57,6 +70,40 @@ export async function taskRequest(address, payload) {
       "No active Reader here. Use the same --host and --port as open.",
     );
   return JSON.parse(result);
+}
+
+// Match live jobs, never trust a listener address supplied by a sidecar.
+export async function readyTasks(address, file, ids) {
+  const dir = directory();
+  const sockets = address
+    ? [socketName(address)]
+    : fs
+        .readdirSync(dir)
+        .filter((name) => name.endsWith(".sock"))
+        .map((name) => dir + "/" + name);
+  const matches = (
+    await Promise.all(
+      sockets.map(async (path) => {
+        try {
+          const result = await request(
+            path,
+            "/ready",
+            JSON.stringify({ file, ids }),
+          );
+          if (result) return JSON.parse(result);
+        } catch (error) {
+          if (address) throw error;
+        }
+      }),
+    )
+  ).filter(Boolean);
+  if (matches.length !== 1)
+    throw Error(
+      matches.length
+        ? "Multiple Readers have ready tasks. Specify --host and --port."
+        : "No active Reader for this task. Check --host and --port.",
+    );
+  return matches[0];
 }
 
 export async function closeReaders(host, port) {
@@ -80,7 +127,7 @@ export function listenControl(
   open,
   close,
   body,
-  { commentsOnly = false, task } = {},
+  { commentsOnly = false, task, poll } = {},
 ) {
   const path = socketName(address);
   // Only the process which has already bound this exact TCP endpoint gets here.
@@ -89,7 +136,7 @@ export function listenControl(
     try {
       if (
         req.method === "POST" &&
-        ["/open", "/open-comments"].includes(req.url)
+        ["/open", "/open-tasks", "/open-comments"].includes(req.url)
       ) {
         if ((req.url === "/open-comments") !== commentsOnly)
           return res
@@ -98,6 +145,16 @@ export function listenControl(
               "Reader mode differs. Use another port or close this listener first.",
             );
         return res.end(open(await body(req)));
+      }
+      if (req.method === "POST" && req.url === "/ready" && poll) {
+        const { file, ids } = JSON.parse(await body(req));
+        const ready = await poll(file, ids);
+        const { host, port } = address;
+        return res.end(
+          ready
+            ? JSON.stringify(ready.map((task) => ({ ...task, host, port })))
+            : "",
+        );
       }
       if (req.method === "POST" && req.url === "/task" && task) {
         try {

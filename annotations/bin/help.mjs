@@ -31,13 +31,13 @@ Keep every link private. One link covers this listener, including work and appro
   wait: [
     "<file> [--agent NAME] [--timeout S] [--host IP] [--port N]",
     'Wait for an open question, then print list JSON or {"timeout":true}.',
-    "Agent defaults to Agent. Timeout is in seconds (default 900). Questions settle for 2 seconds. Approved or retried tasks also wake wait on the matching listener.",
+    "Agent defaults to Agent. Timeout is in seconds (default 900). Questions settle for 2 seconds. Includes linked results at every depth. Use the returned document. Approved or retried tasks wake wait on the matching listener. Without an address, wait checks for a unique active owner.",
   ],
   task: [
     "<file> <action> [ID] [options] [--agent NAME] [--host IP] [--port N]",
     "Manage requests received through this Reader.",
     `Use the same host and port as open. Actions:
-list                              Show verified requests and ready tasks.
+list                              Show verified messages, inResult and ready tasks.
 take REQUEST --plan TEXT [--cost COST]  Claim a request. Any cost, even zero,
                                   requests approval before work starts.
 claim TASK                        Take approved or retried work.
@@ -46,6 +46,7 @@ confirm TOKEN --plan TEXT --cost COST   Pause for a new decision.
 fail TOKEN --summary TEXT         Explain a failure.
 finish TOKEN --summary TEXT [--title TITLE]
                                   With a title, read new Markdown from stdin.
+One line each: plan, step and summary up to 180 characters, cost 60, title 70.
 Use the returned token only for this attempt. Never put it in a reply.`,
   ],
   stats: ["<file>", "Print JSON counts by kind and question status."],

@@ -124,7 +124,8 @@ async function run() {
         break;
       case "task":
       case "wait": {
-        const { taskRequest } = await import("../reader/control.mjs");
+        const { taskRequest, readyTasks } =
+          await import("../reader/control.mjs");
         const { readerAddress } = await import("../reader/address.mjs");
         const address = readerAddress(
           host ?? "127.0.0.1",
@@ -132,16 +133,25 @@ async function run() {
           true,
         );
         if (command === "wait") {
+          const endpoint =
+            host || args.includes("--port") || process.env.PORT
+              ? address
+              : undefined;
+          const warned = new Set();
           print(
             await wait(
               file,
               agent,
               Number(option("--timeout", 900)),
-              async () => {
+              async (target, ids) => {
                 try {
-                  return (await taskRequest(address, { file, op: "list" }))
-                    .ready;
-                } catch {
+                  return await readyTasks(endpoint, target, ids);
+                } catch (error) {
+                  if (!warned.has(error.message))
+                    console.error(
+                      "Task ready / 任务等待接手. " + error.message,
+                    );
+                  warned.add(error.message);
                   return [];
                 }
               },

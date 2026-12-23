@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
-import { read } from "../../annotations/lib/sidecar.mjs";
+import { read, answer } from "../../annotations/lib/sidecar.mjs";
 
 const port = 41000 + (process.pid % 10000);
 const address = ["--host", "127.0.0.1", "--port", String(port)];
@@ -16,7 +16,7 @@ const cli = (args, input) => {
   child.child.stdin.end(input);
   return child.then(({ stdout }) => stdout.trim());
 };
-async function setup(page, commentsOnly = false) {
+async function setup(page, commentsOnly = false, remote = false) {
   const file = test.info().outputPath("Notes #1.md");
   fs.writeFileSync(
     file,
@@ -26,6 +26,7 @@ async function setup(page, commentsOnly = false) {
     "open",
     file,
     "--no-browser",
+    ...(remote ? ["--remote"] : []),
     ...(commentsOnly ? ["--comments-only"] : []),
   ]);
   await page.goto(link);
@@ -113,7 +114,7 @@ test("Reader tasks stay in the thread, support child annotations and return afte
     "Passage no longer found",
   );
   await expect(page.locator("#Q1 .quote")).toHaveText("six inches");
-  fs.writeFileSync(child, "Replaced");
+  fs.unlinkSync(child);
   await card.click();
   await expect(page.locator("#toast")).toContainText("Result unavailable");
   await expect(page.locator("article")).not.toContainText("Replaced");
@@ -167,4 +168,178 @@ test("A comments-only listener accepts notes but cannot issue permissions, chang
       ).status,
   );
   expect(status).toBe(403);
+});
+
+test("An open result survives a requested edit, suggestion acceptance, reload and removal", async ({
+  page,
+}) => {
+  const { file, task } = await setup(page, false, true);
+  await ask(page, "six inches", "Write a report");
+  const request = (await task(["list"])).requests[0];
+  const { token } = await task(["take", request.requestId, "--plan", "Write"]);
+  await task(
+    ["finish", token, "--title", "Lake", "--summary", "Levels"],
+    "# Lake\n\nSix inches.",
+  );
+  await page.locator(".result-card").click();
+  await expect(page.locator("article h1")).toHaveText("Lake");
+  await ask(page, "Six inches", "Add a section");
+  const child = path.join(path.dirname(file), "Notes #1-notes/Lake.md");
+  const work = async (args) => JSON.parse(await cli(["task", child, ...args]));
+  const next = (await work(["list"])).requests[0];
+  const job = await work(["take", next.requestId, "--plan", "Add section"]);
+  fs.appendFileSync(child, "\n\n## River\n\nTwo inches.");
+  await expect(page.locator("article h2")).toHaveText("River");
+  expect(job.inResult).toBe(true);
+  expect(new URL(page.url()).searchParams.get("remote")).toBe("1");
+  await work(["finish", job.token, "--summary", "Added"]);
+  await expect(page.locator("#Q1 .meta")).toContainText("Done");
+  await expect(page.locator("#counts")).toContainText("resolved");
+  await page.reload();
+  await expect(page.locator("article h2")).toHaveText("River");
+  await ask(page, "Two inches", "More precise?");
+  await answer(
+    child,
+    [
+      {
+        id: "Q2",
+        text: "Add the direction",
+        suggestion: { old: "Two inches", new: "Up two inches" },
+      },
+    ],
+    "Agent",
+  );
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(page.locator("article")).toContainText("Up two inches");
+  await page.locator("#origin-link").click();
+  await expect(page.locator(".result-card")).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("remote")).toBe("1");
+  await page.locator(".result-card").click();
+  await expect(page.locator("article")).toContainText("Up two inches");
+  fs.unlinkSync(child);
+  await page.reload();
+  await expect(page.locator("#name")).toHaveText("Result");
+  await page.locator("#origin-link").click();
+  await expect(page.locator("article h1")).toHaveText("Storm report");
+});
+test("A cost question leads to review, fresh approval and completion", async ({
+  page,
+}) => {
+  const { file, task } = await setup(page);
+  await ask(page, "six inches", "Buy the record");
+  const { taskId } = await task([
+    "take",
+    (await task(["list"])).requests[0].requestId,
+    "--plan",
+    "Buy",
+    "--cost",
+    "$4",
+  ]);
+  await expect(page.locator(".task")).toContainText("Buy · Cost $4");
+  await page.locator("#Q1 textarea").fill("Why $4?");
+  await page.locator("#Q1 textarea").press("Enter");
+  await expect(page.locator(".task-status")).toContainText("Content changed");
+  await answer(file, [{ id: "Q1", text: "Four records at $1" }], "Agent");
+  await expect(page.locator("#Q1")).toContainText("Four records");
+  await page.reload();
+  await expect(page.locator(".task-actions .primary")).toHaveCSS(
+    "color",
+    "rgb(255, 255, 255)",
+  );
+  await page.getByText("Review again", { exact: true }).click();
+  await expect(page.locator("#counts")).toContainText("1 awaiting approval");
+  await expect(page.locator(".task")).toContainText("Buy · Cost $4");
+  await expect(task(["claim", taskId])).rejects.toThrow(/changed/);
+  await page.getByText("Approve", { exact: true }).click();
+  const { token } = await task(["claim", taskId]);
+  await task(["finish", token, "--summary", "Received"]);
+  await expect(page.locator("#Q1 .meta")).toContainText("Done");
+});
+test("A new listener can receive a fresh copy of an expired request", async ({
+  page,
+}) => {
+  const { file, task } = await setup(page);
+  await ask(page, "six inches", "Write a report");
+  await task([
+    "take",
+    (await task(["list"])).requests[0].requestId,
+    "--plan",
+    "Write",
+  ]);
+  await cli(["close"]);
+  await page.goto(await cli(["open", file, "--no-browser"]));
+  await expect(page.locator("article h1")).toHaveText("Storm report");
+  await page.getByText("Send again", { exact: true }).click();
+  const next = (await task(["list"])).requests[0];
+  expect(next.text).toBe("Write a report");
+  const { token } = await task(["take", next.requestId, "--plan", "Write"]);
+  await task(["finish", token, "--summary", "Written"]);
+  await expect(page.locator("#Q1 .meta")).toContainText("Done");
+});
+
+test("Waiting on the original finds and answers a question two results deep", async ({
+  page,
+}) => {
+  const { file } = await setup(page);
+  const waiting = cli(["wait", file, "--timeout", "12"]);
+  let target = file;
+  for (const name of ["Lake", "River"]) {
+    await ask(page, "six inches", "Write " + name);
+    const task = async (args, input) =>
+      JSON.parse(await cli(["task", target, ...args], input));
+    const { token } = await task([
+      "take",
+      (await task(["list"])).requests[0].requestId,
+      "--plan",
+      "Write",
+    ]);
+    await task(
+      ["finish", token, "--title", name, "--summary", "Water"],
+      "# " + name + "\n\nsix inches",
+    );
+    await page.locator(".result-card").click();
+    await expect(page.locator("article h1")).toHaveText(name);
+    target = target.slice(0, -3) + "-notes/" + name + ".md";
+  }
+  await ask(page, "six inches", "How much?");
+  const result = JSON.parse(await waiting);
+  expect(result.document).toBe(fs.realpathSync(target));
+  await answer(
+    result.document,
+    [{ id: result.items[0].id, text: "Half a foot" }],
+    "Agent",
+  );
+  await expect(page.locator("#Q1")).toContainText("Half a foot");
+});
+test("A misaddressed wait warns once, then the right address wakes and completes", async ({
+  page,
+}) => {
+  const { file, task } = await setup(page);
+  await ask(page, "six inches", "Check the record");
+  const { taskId } = await task([
+    "take",
+    (await task(["list"])).requests[0].requestId,
+    "--plan",
+    "Check",
+    "--cost",
+    "0",
+  ]);
+  await page.getByText("Approve", { exact: true }).click();
+  const wrong = await promisify(execFile)(process.execPath, [
+    "annotations/bin/annotations.mjs",
+    "wait",
+    file,
+    "--timeout",
+    "0.5",
+    "--host",
+    "::1",
+    "--port",
+    String(port),
+  ]);
+  expect(wrong.stderr.match(/--host/g)).toHaveLength(1);
+  const result = JSON.parse(await cli(["wait", file, "--timeout", "3"]));
+  expect(result.ready[0].taskId).toBe(taskId);
+  const { token } = await task(["claim", taskId]);
+  await task(["finish", token, "--summary", "Checked"]);
+  await expect(page.locator("#Q1 .meta")).toContainText("Done");
 });

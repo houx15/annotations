@@ -271,34 +271,38 @@ function clean(source, backup, record) {
     source = source.slice(0, start) + source.slice(start + text.length);
   return source;
 }
-export function transfer(file, action) {
-  return transaction(file, (data, source, doc, diskSource) => {
-    const path = file + ".pre-export";
-    let next;
-    if (action === "export") {
-      if (data.export) throw Error("Clean the previous export first");
-      const patches = additions(source, doc(), data);
-      next = apply(source, patches);
-      atomic(path, source);
-      data.export = {
-        digest: hash(next),
-        patches,
-        anchors: Object.fromEntries(data.items.map((i) => [i.id, i.anchor])),
-      };
-    } else {
-      if (!data.export) throw Error("Nothing to clean");
-      next = clean(diskSource, fs.readFileSync(path, "utf8"), data.export);
-      for (const i of data.items)
-        i.anchor = data.export.anchors[i.id] || i.anchor;
-      delete data.export;
-    }
-    // Markdown anchors refer to the unmarked view throughout the export.
-    if (data.documentType === "markdown" && data.export)
-      data.documentHash = data.export.digest;
-    else refresh(data, next);
-    if (fs.readFileSync(file, "utf8") !== diskSource)
-      throw Error("File changed, try again");
-    atomic(file, next);
-    return { action, file, backup: path };
-  });
+export function transfer(file, action, verify) {
+  return transaction(
+    file,
+    (data, source, doc, diskSource) => {
+      const path = file + ".pre-export";
+      let next;
+      if (action === "export") {
+        if (data.export) throw Error("Clean the previous export first");
+        const patches = additions(source, doc(), data);
+        next = apply(source, patches);
+        atomic(path, source);
+        data.export = {
+          digest: hash(next),
+          patches,
+          anchors: Object.fromEntries(data.items.map((i) => [i.id, i.anchor])),
+        };
+      } else {
+        if (!data.export) throw Error("Nothing to clean");
+        next = clean(diskSource, fs.readFileSync(path, "utf8"), data.export);
+        for (const i of data.items)
+          i.anchor = data.export.anchors[i.id] || i.anchor;
+        delete data.export;
+      }
+      // Markdown anchors refer to the unmarked view throughout the export.
+      if (data.documentType === "markdown" && data.export)
+        data.documentHash = data.export.digest;
+      else refresh(data, next);
+      if (fs.readFileSync(file, "utf8") !== diskSource)
+        throw Error("File changed, try again");
+      atomic(file, next);
+      return { action, file, backup: path };
+    },
+    { verify },
+  );
 }

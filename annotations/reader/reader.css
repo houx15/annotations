@@ -33,6 +33,7 @@ select:hover {
   background: #ebefed;
 }
 button.primary,
+.card button.primary,
 #export {
   background: var(--ink);
   color: white;
@@ -656,6 +657,7 @@ main.closed {
 .task-status.ready strong {
   color: #865e1d;
 }
+.task-status.changed strong,
 .task-status.failed strong,
 .task-status.quiet strong {
   color: #984a36;

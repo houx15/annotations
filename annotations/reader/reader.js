@@ -16,7 +16,7 @@ const documentQuery = (ids) =>
 const query = documentQuery(resultIds);
 let restoreNote = params.get("focus"),
   quietTimer;
-const annotationOnly = () => data.commentsOnly || data.parent;
+const annotationOnly = () => data.commentsOnly;
 
 const zh = (localStorage.language || navigator.language).startsWith("zh");
 const t = (en, cn) => (zh ? cn : en);
@@ -619,26 +619,34 @@ function answerBody(html) {
   }
   return body;
 }
-function taskBody(task, item) {
+const taskLabels = {
+  expired: t("Session ended", "会话已结束"),
+  changed: t("Content changed", "内容有变"),
+  approval: t("Waiting for approval", "等你确认"),
+  ready: t("Waiting for agent", "等待接手"),
+  running: t("In progress", "进行中"),
+  quiet: t("No recent activity", "没有动静"),
+  done: t("Done", "已完成"),
+  failed: t("Failed", "失败"),
+  cancelled: t("Cancelled", "已取消"),
+};
+function unfinished(item) {
+  return item.thread.flatMap((m) =>
+    m.role === "agent" &&
+    m.task?.interactive &&
+    ["approval", "changed", "ready", "running", "quiet"].includes(m.task.state)
+      ? [m.task.state]
+      : [],
+  );
+}
+function taskBody(task, item, previous) {
   const body = el("div", null, "task");
   const plan = el(
     "p",
     task.plan + (task.cost ? t(" · Cost ", " · 费用 ") + task.cost : ""),
   );
   body.append(plan);
-  const label = {
-    expired: t(
-      "Session ended. Ask again to restart.",
-      "会话已结束，请重新提问。",
-    ),
-    approval: t("Waiting for approval", "等你确认"),
-    ready: t("Waiting for agent", "等待接手"),
-    running: t("In progress", "进行中"),
-    quiet: t("No recent activity", "没有动静"),
-    done: t("Done", "已完成"),
-    failed: t("Failed", "失败"),
-    cancelled: t("Cancelled", "已取消"),
-  }[task.state];
+  const label = taskLabels[task.state];
   const status = el("div", null, "task-status " + task.state);
   status.setAttribute("role", "status");
   status.append(el("strong", label));
@@ -651,16 +659,33 @@ function taskBody(task, item) {
       () => change(action, { taskId: task.id, revision: task.revision }),
       cls,
     );
-  if (task.interactive && task.state === "approval") {
+  if (
+    task.state === "expired" &&
+    !data.commentsOnly &&
+    previous?.role === "user" &&
+    item.status === "answered" &&
+    item.thread.filter((m) => m.role === "agent" && m.task).at(-1)?.task ===
+      task
+  )
+    status.append(
+      button(t("Send again", "重新发送"), () =>
+        change("reply", { id: item.id, text: previous.text }),
+      ),
+    );
+  if (task.interactive && ["approval", "changed"].includes(task.state)) {
     const row = el("div", null, "task-actions");
     row.append(
-      decision("approve", t("Approve", "同意"), "primary"),
+      task.state === "changed"
+        ? decision("review", t("Review again", "重新确认"), "primary")
+        : decision("approve", t("Approve", "同意"), "primary"),
       decision("decline", t("Decline", "不做")),
     );
     body.append(row);
   }
   if (task.interactive && ["failed", "quiet"].includes(task.state))
     status.append(decision("retry", t("Retry", "重试")));
+  if (task.interactive && ["ready", "running", "quiet"].includes(task.state))
+    status.append(decision("decline", t("Cancel", "不做")));
   if (task.state === "done" && task.result) {
     const result = task.result;
     const open = button(
@@ -668,13 +693,7 @@ function taskBody(task, item) {
       async () => {
         const target = documentQuery([...resultIds, result.id]);
         const response = await request("/state" + target);
-        if (!response.ok)
-          throw Error(
-            t(
-              "Result unavailable or changed. Ask the agent to check the file.",
-              "成果已变更或不可用，请让智能体检查文件。",
-            ),
-          );
+        if (!response.ok) throw Error(t("Result unavailable.", "成果不可用。"));
         history.replaceState(
           null,
           "",
@@ -683,7 +702,7 @@ function taskBody(task, item) {
             encodeURIComponent(item.id) +
             (remote ? "&remote=1" : ""),
         );
-        location.assign(target);
+        location.assign(target + (remote ? "&remote=1" : ""));
       },
       "result-card",
     );
@@ -697,45 +716,53 @@ function taskBody(task, item) {
 function originLink(parent) {
   let back = $("origin-link");
   if (!back) {
-    back = button("", () =>
-      location.assign(
-        documentQuery(resultIds.slice(0, -1)) +
-          "&focus=" +
-          encodeURIComponent(parent.id),
-      ),
-    );
+    back = el("button");
     back.id = "origin-link";
     $("paper").prepend(back);
   }
+  back.onclick = () =>
+    location.assign(
+      documentQuery(resultIds.slice(0, -1)) +
+        (remote ? "&remote=1" : "") +
+        (parent.id ? "&focus=" + encodeURIComponent(parent.id) : ""),
+    );
   back.replaceChildren(
     icon("back"),
     el(
       "span",
-      t("Back to ", "返回原文 · ") + parent.document + " · " + parent.id,
+      t("Back to ", "返回原文 · ") +
+        parent.document +
+        (parent.id ? " · " + parent.id : ""),
     ),
   );
-  back.title = parent.quote;
+  back.title = parent.quote || "";
 }
 function cardFor(item) {
   const { id, kind, anchor, status, thread } = item;
   const card = el("div", null, "card");
   card.id = id;
   card.tabIndex = 0;
+  const active = unfinished(item);
+  const state =
+    active.find((s) => s === "approval") ??
+    active.at(-1) ??
+    (status === "answered"
+      ? thread.filter((m) => m.role === "agent" && m.task).at(-1)?.task.state
+      : null);
   const meta = el("div", null, "meta");
   meta.append(
     el("span", null, "dot " + status),
     id +
       " · " +
-      {
-        open: t("Open", "待回答"),
-        answered: thread.at(-1)?.task
-          ? t("Task", "任务")
-          : t("Answered", "已回答"),
-        resolved: t("Resolved", "已解决"),
-        none: t("Highlight", "高亮"),
-        applied: t("Edit", "编辑"),
-        reverted: t("Reverted", "已还原"),
-      }[status],
+      (taskLabels[state] ??
+        {
+          open: t("Open", "待回答"),
+          answered: t("Answered", "已回答"),
+          resolved: t("Resolved", "已解决"),
+          none: t("Highlight", "高亮"),
+          applied: t("Edit", "编辑"),
+          reverted: t("Reverted", "已还原"),
+        }[status]),
   );
   if (kind === "highlight") {
     const swatch = meta.firstElementChild;
@@ -790,7 +817,9 @@ function cardFor(item) {
     card.append(message);
     if (!agent) content.append(el("p", m.text, "user-text"));
     else {
-      content.append(m.task ? taskBody(m.task, item) : answerBody(m.html));
+      content.append(
+        m.task ? taskBody(m.task, item, thread[index - 1]) : answerBody(m.html),
+      );
       if (m.detailHtml || m.detail) {
         const more = el("details");
         more.append(
@@ -1046,20 +1075,30 @@ async function load() {
       }
     }
   }
-  const counts = { open: 0, answered: 0, resolved: 0, task: 0 };
+  const counts = { open: 0, answered: 0, resolved: 0, task: 0, approval: 0 };
   for (const item of data.items) {
-    if (item.status === "answered" && item.thread.at(-1)?.task) counts.task++;
-    else if (Object.hasOwn(counts, item.status)) counts[item.status]++;
+    const active = unfinished(item);
+    for (const state of active)
+      counts[
+        state === "approval" || state === "changed" ? "approval" : "task"
+      ]++;
+    if (
+      (!active.length || item.status === "open") &&
+      Object.hasOwn(counts, item.status)
+    )
+      counts[item.status]++;
   }
   const labels = {
     open: t("open", "待回答"),
     answered: t("answered", "已回答"),
     resolved: t("resolved", "已解决"),
+    approval: t("awaiting approval", "项等你确认"),
     task: t(counts.task === 1 ? "task" : "tasks", "项任务"),
   };
-  const order = counts.task
-    ? ["task", "open", "answered"]
-    : ["open", "answered", "resolved"];
+  const order =
+    counts.task || counts.approval
+      ? ["approval", "task", "open", "answered"].filter((k) => counts[k])
+      : ["open", "answered", "resolved"];
   $("counts").textContent = order
     .map((key) => counts[key] + " " + labels[key])
     .join(" · ");
@@ -1086,9 +1125,17 @@ async function load() {
   cards();
   paint();
 }
-$("name").textContent = document.title =
-  file?.split("/").pop() || "Annotations";
-$("path").textContent = file || "annotations open <path>";
+$("name").textContent = document.title = resultIds.length
+  ? t("Result", "成果文档")
+  : rootFile?.split("/").pop() || "Annotations";
+$("path").textContent = rootFile || "annotations open <path>";
+if (resultIds.length)
+  originLink({
+    document:
+      resultIds.length === 1
+        ? rootFile.split("/").pop()
+        : t("Previous document", "上一级文档"),
+  });
 $("language").textContent = t("中文", "English");
 $("language").onclick = () => {
   localStorage.language = zh ? "en" : "zh";

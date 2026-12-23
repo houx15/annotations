@@ -63,7 +63,7 @@ export async function open(
   console.error(
     commentsOnly
       ? `Comments only on ${origin}. All documents here are visible. / 仅批注，可查看此处所有文档。`
-      : `Private link for ${origin}: holders can read, edit, request work and approve costs for all documents opened here. Idle limit 2h. / 持链接者可读写此处所有文档、派活和同意费用，闲置两小时后关闭。`,
+      : `Private link for ${origin}: holders can read, edit, request work and approve costs for all documents opened here. Idle limit 2h, 24h with waiting or running tasks. Task commands reset it. / 持链接者可读写此处所有文档、派活和同意费用，闲置两小时后关闭，任务待确认、等待接手或进行中为 24 小时。任务命令重置计时。`,
   );
   const url =
     origin +
@@ -281,7 +281,7 @@ export function serve(
           file = resolved.file;
           parent = resolved.origin;
         } catch {
-          throw Error("Result unavailable or changed / 成果已变更或不可用");
+          throw Error("Result unavailable / 成果不可用");
         }
       };
       verify();
@@ -310,7 +310,7 @@ export function serve(
                     m.role === "agent"
                       ? {
                           ...m,
-                          task: tasks.view(file, i, m),
+                          task: tasks.view(file, i, m, data),
                           html: render(m.text, `reply-${row}-${index}`),
                           detailHtml: m.detail
                             ? render(m.detail, `detail-${row}-${index}`)
@@ -347,29 +347,38 @@ export function serve(
       ) {
         const payload = JSON.parse(await body(req));
         if (
-          (commentsOnly || parent) &&
+          commentsOnly &&
           ["edit", "accept", "revert", "export", "clean"].includes(
             payload.action,
           )
         )
           return deny();
         if (["export", "clean"].includes(payload.action))
-          return json(await transfer(file, payload.action));
+          return json(await transfer(file, payload.action, verify));
         return json(
           await transaction(
             file,
-            (data, source, doc) => {
+            (data, source, doc, disk, afterSave) => {
               if (data.documentType === "markdown" && data.export)
                 throw Error("Clean the export first / 请先清除导出");
-              if (["approve", "decline", "retry"].includes(payload.action))
-                return tasks.decide(file, data, payload);
+              if (
+                ["approve", "decline", "retry", "review"].includes(
+                  payload.action,
+                )
+              )
+                return tasks.decide(file, data, payload, afterSave);
               const result = ["edit", "accept", "reject", "revert"].includes(
                 payload.action,
               )
                 ? edit(file, data, source, doc, payload)
                 : change(data, doc, payload);
               if (["ask", "reply"].includes(payload.action))
-                tasks.mark(file, result, parent ? verify : undefined);
+                tasks.mark(
+                  file,
+                  result,
+                  parent ? verify : undefined,
+                  afterSave,
+                );
               return result;
             },
             { verify },
@@ -384,6 +393,8 @@ export function serve(
   const authorize = guard(server, address, add, clear, body, undefined, {
     commentsOnly,
     task: tasks.command,
+    pending: tasks.pending,
+    poll: tasks.poll,
   });
   return server.listen(port, host);
 }

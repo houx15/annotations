@@ -27,7 +27,7 @@ function fixture(t) {
   fs.writeFileSync(file, source);
   const reader = taskBoard();
   const ask = (text = "Write a report", board = reader, reply = false) =>
-    transaction(file, (data, _, doc) => {
+    transaction(file, (data, _, doc, disk, afterSave) => {
       const item = change(data, doc, {
         action: reply ? "reply" : "ask",
         id: "Q1",
@@ -36,10 +36,10 @@ function fixture(t) {
         start: 0,
         end: 5,
       });
-      board?.mark(file, item);
+      board?.mark(file, item, undefined, afterSave);
       return item.thread.at(-1).requestId;
     });
-  const current = () => read(file).items[0].thread[1].task;
+  const current = () => read(file).items[0].thread.find((m) => m.task).task;
   const call = (op, id, fields = {}) =>
     reader.command({ file, op, id, agent: "Agent", ...fields });
   const take = async (options = {}) =>
@@ -48,13 +48,18 @@ function fixture(t) {
       ...options,
     });
   const decide = (action, task = current()) =>
-    transaction(file, (data) =>
-      reader.decide(file, data, {
-        action,
-        taskId: task.id,
-        revision: task.revision,
-        digest: data.documentHash,
-      }),
+    transaction(file, (data, source, doc, disk, afterSave) =>
+      reader.decide(
+        file,
+        data,
+        {
+          action,
+          taskId: task.id,
+          revision: task.revision,
+          digest: data.documentHash,
+        },
+        afterSave,
+      ),
     );
   const finish = (token, title = "Morning & Evening #1") =>
     call("finish", token, {
@@ -247,7 +252,7 @@ test("Markdown results stay adjacent, use exclusive names and never use a suppli
   assert.equal(child.origin.quote, "Water");
   assert.equal(child.file, path.join(notes, result.name));
 });
-test("A card refuses fabricated targets, modified content, replacement files and links", async (t) => {
+test("A card follows edits and atomic replacement but refuses fabricated targets and links", async (t) => {
   const { file, dir, take, finish, current } = fixture(t);
   await finish((await take()).token);
   const { result } = current(),
@@ -273,7 +278,7 @@ test("A card refuses fabricated targets, modified content, replacement files and
   assert.throws(() => resolveResults(file, ids));
   fs.unlinkSync(link);
   fs.writeFileSync(child, "Replaced");
-  assert.throws(() => resolveResults(file, ids));
+  assert.equal(resolveResults(file, ids).file, child);
   await transaction(
     file,
     (d) => (d.items[0].thread[1].task.result.digest = hash("Replaced")),
@@ -282,7 +287,7 @@ test("A card refuses fabricated targets, modified content, replacement files and
   await transaction(file, (d) => (d.items[0].thread[1].task.result = result));
   fs.renameSync(child, link);
   fs.writeFileSync(child, contents);
-  assert.throws(() => resolveResults(file, ids));
+  assert.equal(resolveResults(file, ids).file, child);
   fs.unlinkSync(child);
   fs.symlinkSync(sibling, child);
   assert.throws(() => resolveResults(file, ids));
@@ -295,4 +300,66 @@ test("A follow-up about a different scope invalidates an outstanding approval", 
   await ask("Wait, use the free table instead", reader, true);
   await assert.rejects(decide("approve"), /changed/);
   await decide("decline");
+});
+
+test("A verified clarification retains the request and Chinese punctuation in the title", async (t) => {
+  const { reader, file, ask, call, finish, current } = fixture(t);
+  await ask("请写一份值班建议");
+  await answer(file, [{ id: "Q1", text: "要覆盖哪几周？" }], "Agent");
+  const id = await ask("最近两周", reader, true);
+  assert.deepEqual((await call("list")).requests[0].messages, [
+    "请写一份值班建议",
+    "最近两周",
+  ]);
+  const { token } = await call("take", id, { plan: "整理排班" });
+  assert.equal(reader.pending(), true);
+  await finish(token, "值班建议：周末要不要加人？");
+  assert.equal(reader.pending(), false);
+  assert.ok(fs.existsSync(resolveResults(file, [current().result.id]).file));
+});
+test("An approved proposal changed by a source edit must be reviewed and approved again", async (t) => {
+  const { file, reader, take, decide, call, current } = fixture(t);
+  const { taskId } = await take({ cost: "0" });
+  await decide("approve");
+  fs.appendFileSync(file, " More.");
+  await assert.rejects(call("claim", taskId), /changed/);
+  await transaction(file, (data) => {
+    const item = data.items[0];
+    assert.equal(
+      reader.view(file, item, item.thread[1], data).state,
+      "changed",
+    );
+  });
+  const previous = current();
+  await decide("review");
+  await assert.rejects(decide("approve", previous), /changed/);
+  await assert.rejects(call("claim", taskId), /changed/);
+  await decide("approve");
+  const { token } = await call("claim", taskId);
+  await call("finish", token, { summary: "Updated" });
+  assert.equal(current().state, "done");
+});
+test("A failed save leaves the live attempt usable", async (t) => {
+  const { take, finish, current, call, file } = fixture(t);
+  const { token } = await take();
+  const rename = fs.renameSync;
+  try {
+    fs.renameSync = (from, to) => {
+      if (to === side(file)) throw Error("disk full");
+      rename(from, to);
+    };
+    await assert.rejects(finish(token), /disk full/);
+  } finally {
+    fs.renameSync = rename;
+  }
+  await call("fail", token, { summary: "Could not save" });
+  assert.equal(current().state, "failed");
+});
+test("Cancelling free work ends its claim", async (t) => {
+  const { take, decide, finish, current, reader } = fixture(t);
+  const { token } = await take();
+  await decide("decline");
+  await assert.rejects(finish(token), /changed/);
+  assert.equal(current().state, "cancelled");
+  assert.equal(reader.pending(), false);
 });
