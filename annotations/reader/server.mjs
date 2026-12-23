@@ -274,14 +274,16 @@ export function serve(port, ip = loopback, allowUnsafeHost = false) {
               ...data,
               items: data.items
                 .filter((i) => !i.deleted)
-                .map((i) => ({
+                .map((i, row) => ({
                   ...i,
-                  thread: i.thread.map((m) =>
+                  thread: i.thread.map((m, index) =>
                     m.role === "agent"
                       ? {
                           ...m,
-                          html: render(m.text),
-                          detailHtml: m.detail ? render(m.detail) : null,
+                          html: render(m.text, `reply-${row}-${index}`),
+                          detailHtml: m.detail
+                            ? render(m.detail, `detail-${row}-${index}`)
+                            : null,
                         }
                       : m,
                   ),

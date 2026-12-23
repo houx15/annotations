@@ -57,10 +57,10 @@ for (const type of ["code_block", "fence", "math_block"]) {
 const replies = new MarkdownIt({ breaks: true })
   .use(footnote)
   .use(tasks)
-  .use(math);
+  .use(math, { maxSize: 10, maxExpand: 100 });
 replies.renderer.rules.image = (tokens, i) =>
   replies.utils.escapeHtml(tokens[i].content);
-export const render = (source) => replies.render(source);
+export const render = (source, docId) => replies.render(source, { docId });
 export function extract(source, type = "markdown") {
   const env = { document: true };
   const html = type === "markdown" ? md.render(source, env) : source;

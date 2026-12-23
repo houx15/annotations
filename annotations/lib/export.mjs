@@ -3,7 +3,7 @@ import { transaction, atomic, hash, refresh } from "./sidecar.mjs";
 import { block, escapeHTML, htmlSpans, markdownRange } from "./range.mjs";
 import { Diff } from "../reader/vendor/libraries.mjs";
 const compact = (s) =>
-  escapeHTML(s.replace(/\s+/g, " "))
+  escapeHTML(s.replaceAll("\0", "�").replace(/\s+/g, " "))
     .replaceAll("![", "!&#91;")
     .replaceAll("~~}", "~&#126;}")
     .replaceAll("{==", "&#123;==")

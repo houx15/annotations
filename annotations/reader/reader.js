@@ -590,6 +590,7 @@ function answerBody(html) {
   const body = el("div", null, "answer-body");
   body.innerHTML = html;
   for (const link of body.querySelectorAll("a[href]")) {
+    if (link.getAttribute("href").startsWith("#")) continue;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
   }
@@ -638,7 +639,7 @@ function cardFor(item) {
     avatar.setAttribute("role", "img");
     avatar.setAttribute(
       "aria-label",
-      agent ? t("AI assistant", "智能体") : t("Reader", "读者"),
+      agent ? m.agent || t("AI assistant", "智能体") : t("Reader", "读者"),
     );
     const symbol = agent ? "bot" : "user-round";
     const hasIcon = $("icon-" + symbol);
@@ -676,7 +677,7 @@ function cardFor(item) {
         const ref = el("small", src, "source");
         if (/^https?:\/\//i.test(src.trim())) {
           const a = el("a", src);
-          a.href = src;
+          a.href = src.trim();
           a.target = "_blank";
           a.rel = "noopener noreferrer";
           ref.replaceChildren(a);

@@ -252,6 +252,7 @@ test("Multi-paragraph details stay inside export markers without changing surrou
     "| Site | Sum |\n| --- | --- |\n| West | 42 |",
     "~~~\nconst example = 1;\n~~~",
     "Literal <<} and {>> markers.\n![chart](https://example.org/chart.png)",
+    "Control\0character.",
     "Final paragraph.",
   ].join("\n\n");
   const ids = await transaction(file, (data, _, doc) =>
@@ -280,6 +281,7 @@ test("Multi-paragraph details stay inside export markers without changing surrou
       comment,
       /Opening paragraph\.<br>Next line\.<br><br>## Details/,
     );
+    assert.ok(!comment.includes("\0"));
     assert.match(comment, /Final paragraph\.<<\}$/);
   }
   const html = extract(marked).html;

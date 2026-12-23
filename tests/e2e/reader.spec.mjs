@@ -1011,7 +1011,7 @@ test("Message avatars identify the reader, agent and follow-up without narrowing
     detail: "### Evidence\n\nTwo measurements.",
   });
   const reader = card.getByRole("img", { name: "Reader" });
-  const bot = card.getByRole("img", { name: "AI assistant" });
+  const bot = card.getByRole("img", { name: "Assistant", exact: true });
   await expect(reader).toHaveCount(1);
   await expect(bot).toHaveCount(1);
   await expect(card.locator(".message > small").last()).toContainText(
@@ -1077,4 +1077,31 @@ test("First tab served by an older listener still shows plain details and Delete
   await expect(card.locator(".delete")).toHaveText("Delete");
   await expect(card.locator(".avatar")).toHaveCount(0);
   await expect(card.locator("small").first()).toContainText("Reader");
+});
+
+test("Reply math stays bounded and footnotes stay inside their own answer", async ({
+  page,
+}) => {
+  const text = "A note[^1] $\\rule{4000px}{4000px}$\n\n[^1]: Local note.";
+  const card = await openAnswer(page, {
+    text,
+    detail: text,
+    sources: ["  https://example.org/ "],
+  });
+  await expect(card.locator(".source a")).toHaveAttribute(
+    "href",
+    "https://example.org/",
+  );
+  const ids = await card
+    .locator(".footnote-item")
+    .evaluateAll((nodes) => nodes.map((n) => n.id));
+  expect(new Set(ids).size).toBe(2);
+  for (const [index, id] of ids.entries()) {
+    const ref = card.locator(".footnote-ref a").nth(index);
+    await expect(ref).toHaveAttribute("href", "#" + id);
+    expect(await ref.getAttribute("target")).toBeNull();
+  }
+  expect(
+    (await card.locator(".katex").first().boundingBox()).height,
+  ).toBeLessThan(300);
 });
