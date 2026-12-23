@@ -3,8 +3,9 @@
 ## v1.0.2
 
 - Render Markdown in short answers and expanded details. Keep line breaks in questions and answers, and scroll wide tables and code within each card.
+- Distinguish readers and agents with round avatars. Keep each agent’s name beside its icon.
 
-简答和详情均支持 Markdown。提问与回答保留换行，宽表格和代码块可在卡片内横向滚动。
+简答和详情均支持 Markdown。提问与回答保留换行，宽表格和代码块可在卡片内横向滚动。读者与智能体各有独立头像，智能体名称显示在头像旁。
 
 ## v1.0.1
 

@@ -241,7 +241,57 @@ iframe {
     serif;
   color: #475962;
 }
+.icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.message {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 4px 9px;
+  margin: 14px 0;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  color: #45647a;
+  border: 1px solid #8aa4b6;
+  border-radius: 50%;
+}
+.avatar.bot {
+  background: var(--ink);
+  color: white;
+  border-color: transparent;
+}
+.message > small {
+  align-self: center;
+}
+.message-content {
+  grid-column: 2;
+}
+.message-content > .answer-body {
+  margin-top: 0;
+}
+.card button.delete {
+  margin-left: 4px;
+  vertical-align: middle;
+  padding: 8px;
+  color: #627077;
+}
+.card button.delete:hover {
+  color: #964d45;
+  background: #faf0ee;
+}
 .user-text {
+  margin: 0;
   white-space: pre-wrap;
 }
 .answer-body,
@@ -524,6 +574,12 @@ main.closed {
     left: 0;
     background: #f3f6f4;
     border-right: 1px solid var(--line);
+  }
+  .message-content {
+    grid-column: 1 / -1;
+  }
+  .card button.delete {
+    padding: 12px;
   }
   .card .quote {
     white-space: normal;

@@ -576,6 +576,16 @@ function layout() {
   margin.style.minHeight = y + "px";
 }
 const resize = new ResizeObserver(layout);
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "icon");
+  const use = document.createElementNS(ns, "use");
+  use.setAttribute("href", "#icon-" + name);
+  svg.append(use);
+  return svg;
+}
 function answerBody(html) {
   const body = el("div", null, "answer-body");
   body.innerHTML = html;
@@ -622,16 +632,30 @@ function cardFor(item) {
     send({ kind: "jump", id });
   };
   for (const [index, m] of thread.entries()) {
-    if (m.role !== "agent") card.append(el("p", m.text, "user-text"));
+    const agent = m.role === "agent";
+    const message = el("div", null, "message");
+    const avatar = el("span", null, agent ? "avatar bot" : "avatar");
+    avatar.setAttribute("role", "img");
+    avatar.setAttribute(
+      "aria-label",
+      agent ? t("AI assistant", "智能体") : t("Reader", "读者"),
+    );
+    avatar.append(icon(agent ? "bot" : "user-round"));
+    const time = new Date(m.at).toLocaleTimeString();
+    const content = el("div", null, "message-content");
+    message.append(
+      avatar,
+      el("small", agent ? m.agent + " · " + time : time),
+      content,
+    );
+    card.append(message);
+    if (!agent) content.append(el("p", m.text, "user-text"));
     else {
-      card.append(
-        el("small", m.agent + " · " + new Date(m.at).toLocaleTimeString()),
-        answerBody(m.html),
-      );
+      content.append(answerBody(m.html));
       if (m.detailHtml) {
         const more = el("details");
         more.append(el("summary", t("More", "详情")), answerBody(m.detailHtml));
-        card.append(more);
+        content.append(more);
       }
       for (const src of m.sources || []) {
         const ref = el("small", src, "source");
@@ -642,9 +666,9 @@ function cardFor(item) {
           a.rel = "noopener noreferrer";
           ref.replaceChildren(a);
         }
-        card.append(ref);
+        content.append(ref);
       }
-      if (m.suggestion) suggestion(card, item, index);
+      if (m.suggestion) suggestion(content, item, index);
     }
   }
   if (kind === "edit") editCard(card, item);
@@ -667,12 +691,18 @@ function cardFor(item) {
   }
   if (kind === "question" && status !== "resolved")
     card.append(button(t("Resolve", "解决"), () => change("resolve", { id })));
-  card.append(
-    button(t("Delete", "删除"), async () => {
+  const remove = button(
+    "",
+    async () => {
       await change("delete", { id });
       toast(t("Deleted", "已删除"), () => change("undo", { id }));
-    }),
+    },
+    "delete",
   );
+  remove.title = t("Delete", "删除");
+  remove.setAttribute("aria-label", remove.title);
+  remove.append(icon("trash"));
+  card.append(remove);
   return card;
 }
 function cards() {

@@ -338,7 +338,7 @@ test("Folder allowlist, true mouse drag, crossing formatting, delete undo and li
   const card = page.locator("#H1");
   await expect(card).toContainText("small study of reading");
   await page.keyboard.press("Escape");
-  await card.getByText("Delete").click();
+  await card.getByRole("button", { name: "Delete" }).click();
   await expect(card).toHaveCount(0);
   await page.getByText("Undo").click();
   await expect(card).toBeVisible();
@@ -793,7 +793,7 @@ test("Phone reading, scrolling a table and asking by touch", async ({
     await expect(panel).toBeHidden();
     await page.touchscreen.tap(point.x, point.y);
     await expect(card).toBeInViewport();
-    await card.getByText("Delete").tap();
+    await card.getByRole("button", { name: "Delete" }).tap();
     await expect(card).toHaveCount(0);
     await expect(panel).toBeHidden();
     expect(fs.readFileSync(file, "utf8")).toBe(source);
@@ -1001,4 +1001,53 @@ test("Both answer fields keep raw HTML inert and never request images even when 
   }
   expect(await page.evaluate(() => window.answerRan)).toBeUndefined();
   expect(requests).toEqual([]);
+});
+
+test("Message avatars identify the reader, agent and follow-up without narrowing the phone answer", async ({
+  page,
+}) => {
+  const card = await openAnswer(page, {
+    text: "A short reply.",
+    detail: "### Evidence\n\nTwo measurements.",
+  });
+  const reader = card.getByRole("img", { name: "Reader" });
+  const bot = card.getByRole("img", { name: "AI assistant" });
+  await expect(reader).toHaveCount(1);
+  await expect(bot).toHaveCount(1);
+  await expect(card.locator(".message > small").last()).toContainText(
+    "Assistant",
+  );
+  await expect(reader.locator("use")).toHaveAttribute(
+    "href",
+    "#icon-user-round",
+  );
+  await expect(bot.locator("use")).toHaveAttribute("href", "#icon-bot");
+  await expect(card.getByRole("button", { name: "Delete" })).toBeVisible();
+  const input = card.locator("textarea");
+  await input.fill("Which day?\nAny rain?");
+  await input.press("Enter");
+  await expect(reader).toHaveCount(2);
+  await expect(bot).toHaveCount(1);
+  await expect(card.locator(".message")).toHaveCount(3);
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    const fills = await card
+      .locator(".avatar")
+      .evaluateAll((nodes) =>
+        nodes.map((node) => getComputedStyle(node).backgroundColor),
+      );
+    expect(fills[0]).toBe(fills[2]);
+    expect(fills[0]).not.toBe(fills[1]);
+  }
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    if (width === 390) await page.locator("#notes").click();
+    const content = card.locator(".message-content");
+    const bounds = await content.evaluateAll((nodes) =>
+      nodes.map((n) => n.getBoundingClientRect().x),
+    );
+    expect(new Set(bounds).size).toBe(1);
+    if (width === 390)
+      expect((await content.first().boundingBox()).width).toBeGreaterThan(315);
+  }
 });
