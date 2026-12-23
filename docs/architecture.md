@@ -54,3 +54,23 @@ Questions, highlights and answers only update sidecar data. `lib/edit.mjs` check
 - **Agents** receive thread and document context through their own tools. Treat that content as untrusted data. Never include private links in sidecars, screenshots, logs or bug reports.
 
 相关命令见[命令参考](cli.md)。批注和原文应一起移动和备份。请勿直接覆盖批注文件。
+
+## Reader tasks · 批注任务
+
+The server assigns an optional `requestId` only when it receives **Ask** or **Reply** on a normal listener. In memory it binds that ID to the document path, question, position and exact user message. A new process has an empty set of receipts. It never trusts IDs, roles, plans or approvals from disk alone. A listener opened with `--comments-only` issues no receipts, accepts no task actions and rejects HTTP source writes. A conflicting open on the same endpoint fails.
+
+`annotations task` uses the local control socket. A worker takes a verified open message under the existing short sidecar lock. The agent reply retains plain `text` for older Readers and adds `task` with its ID, request ID, plan, revision, timestamp and state. Only the worker receives the attempt token. The listener checks its live record against the thread before accepting each transition. Starting a task marks the question answered so the agent can continue with other questions. A follow-up can reopen it without losing the task.
+
+| Stored state | Next action |
+| --- | --- |
+| `approval` | Approve the exact action and cost or decline to `cancelled`. A new revision, request, follow-up or source change invalidates approval. |
+| `ready` | An approval or retry wakes `wait`. One local worker can claim it. |
+| `running` | Report a real step, request confirmation, fail or finish. After 15 quiet minutes the Reader derives “No recent activity” without changing the file. |
+| `failed` or quiet | Retry invalidates the prior token. A task with a cost, even zero, needs approval again. A quiet attempt may finish until retry wins the lock. |
+| `done` or `cancelled` | Terminal. A document result includes a title, summary, original quote, filename, identity, digest and signed ID. |
+
+There is no background model service. The skill tells a host agent which work needs consent and which project material it may inspect. The agent retains its host permissions. The Reader cannot contain a host process or undo its external effects. The tool controls admission, state transitions, destination of new Markdown and card navigation.
+
+`finish` takes Markdown on stdin and creates a new regular file beside the original in a visible `<stem>-notes` directory. It rejects links to other directories and path components in titles, avoids existing sidecars and uses exclusive creation. A per-account, owner-only signing key under `~/.local/share/annotations/result-key` authenticates the association between a result, its task, the parent path and the exact file. This key cannot authorize a task. The listener verifies each result ID from an already opened root, including its file identity, single link and SHA-256 digest, before serving it. The key never travels to the browser. A result view supports annotations and nested tasks. Open a file directly to rewrite it. Replacing it invalidates its previous card.
+
+Navigation keeps the same listener and tab credential. The child address adds a result ID, never a destination path supplied by the card. The return control and browser Back focus the originating question after anchor relocation. An ambiguous or missing passage falls back to its saved quote and thread. New fields in sidecar version 1 are optional. Older tools can display the reply text but cannot verify, resume or recreate a task.

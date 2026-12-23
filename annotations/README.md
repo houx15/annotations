@@ -24,6 +24,22 @@ Even on loopback, the full link grants read and write access to this listener’
 
 即使只在本机使用，完整链接也能读写该端口下打开的所有文档。请勿公开密钥和文件路径。注册文件使用当前账户的私有套接字。执行 `annotations close --host 127.0.0.1 --port 4871` 可停止默认本机服务。升级或卸载前执行 `annotations close` 停止当前账户的所有阅读器。
 
+## Ask for work · 在批注里交代工作
+
+Write a request in a comment or follow-up. Ask your agent to answer annotations. It posts a plan first, then shows the current step. Tap a result to read and annotate it, or return to the original passage. See the [full English guide](../README.md#ask-for-work-in-a-comment).
+
+在提问或追问中直接写“请比较两周客流，整理成一页值班建议”，再让智能体“回答批注”或“边批边答”。阅读器不会自行启动智能体。智能体先说计划，再显示当前步骤。你可以继续提问，只有一个智能体时，它会在步骤之间或完成后回答。
+
+智能体可以免费调研、只读查看项目代码和数据、写新文档。项目范围是原文所在的 Git 仓库，没有仓库就用原文目录，跳过凭据、隐藏文件和目录、通向外部的链接。改原文、改代码、跑实验或花钱前，先在对话中核对动作和费用，再点**同意**或**不做**。约 15 分钟没有新步骤时会显示**没有动静**。点**重试**前仍可接收迟到的结果。涉及费用时先核对有无扣款。
+
+点成果卡片可在同一页阅读和批注，再点**返回原文**回到对应段落。原句找不到时仍保留旧引文和对话。比如 `周报.md` 的成果保存在 `周报-notes/午后值班建议.md`，重名时追加 `-2`，不会覆盖。要编辑或导出成果，请单独打开该文件。改动或替换文件后，原卡片会失效。
+
+**共用电脑或尾网时**，能访问服务并拿到完整链接的人默认可读写这个地址和端口下的所有文档、派活和确认费用。用 `annotations open 周报.md --comments-only --port 4873` 可让整个监听服务只供阅读和批注，不能派活、确认或通过网页修改原文。切换模式请换端口或先停止原服务。同一系统账户下的程序仍有该账户的文件权限。
+
+只有当前服务亲自收到的提问和追问才能派活。下载来的批注或上次服务留下的留言仍可回答，需要派活请重新留言。智能体按宿主权限工作，技能说明约束资料范围和操作。工具负责核验请求和确认、限制成果写入位置及卡片可打开的文件，不另设沙箱。
+
+首次写成果时会在 `~/.local/share/annotations/result-key` 创建本机签名密钥，供重启后核对卡片。请妥善保管。密钥丢失或换电脑后可直接打开 Markdown 文件。批注文件仍是第 1 版，旧版只能显示普通文字摘要，不能操作任务。降级前请备份，旧工具丢掉的字段不会自动恢复。
+
 ## Read over Tailscale · 通过 Tailscale 阅读
 
 On the computer holding the report, use its own Tailscale IP. Open the printed URL on your phone or other Mac. Long-press to select text, then tap **Ask**. Tap a highlight or **Notes** to show the thread and **Hide notes** to return to the document. Swipe wide tables sideways.
