@@ -30,7 +30,7 @@ Write a request in a comment or follow-up. Ask your agent to answer annotations.
 
 在提问或追问中直接写“请比较两周客流，整理成一页值班建议”，再让智能体“回答批注”或“边批边答”。阅读器不会自行启动智能体。智能体先说计划，再显示当前步骤。你可以继续提问，只有一个智能体时，它会在步骤之间或完成后回答。
 
-智能体可以免费调研、只读查看项目代码和数据、写新文档。通过成果卡片打开文档后，可以直接请智能体修改这份成果。项目范围是原文所在的 Git 仓库，没有仓库就用原文目录，跳过凭据、隐藏文件和目录、通向外部的链接。改原文、改代码、跑实验或花钱前，先在对话中核对动作和费用，再点**同意**或**不做**。原文或对话有变时，点**重新确认**，核对当前方案和费用后再同意。约 15 分钟没有新步骤时会显示**没有动静**。点**重试**前仍可接收迟到的结果。涉及费用时先核对有无扣款。
+智能体可以免费调研、只读查看项目代码和数据、写新文档。通过成果卡片打开文档后，可以直接请智能体修改这份成果。项目范围是原文所在的 Git 仓库，没有仓库就用原文目录，跳过凭据、隐藏文件和目录、通向外部的链接。改原文、改代码、跑实验或花钱前，先在对话中核对动作和费用，再点**同意**或**不做**。原文、方案或费用有变时，点**重新确认**。追问还没答复时也会暂停确认。答复后，方案、费用和原文都没变就能直接点**同意**。约 15 分钟没有新步骤时会显示**没有动静**。点**重试**前仍可接收迟到的结果。涉及费用时先核对有无扣款。
 
 点成果卡片可在同一页阅读和批注，再点**返回原文**回到对应段落。原句找不到时仍保留旧引文和对话。比如 `周报.md` 的成果保存在 `周报-notes/午后值班建议.md`，重名时追加 `-2`，不会覆盖。卡片始终指向该目录下的同名文件。可以直接编辑或接受建议，替换文件后卡片仍有效。监听原文时，智能体也会收到各级成果里的提问和已确认任务。
 
@@ -56,7 +56,7 @@ Treat the full printed URL as a private key. Send it only to the intended reader
 
 The listener stops after two hours without an authenticated request or local open. Closing the tab alone leaves it running. Run `annotations close` to stop all your listeners and revoke their links. Add `--host "$(tailscale ip -4)" --port 4871` to target one. Use the original printed IP URL including its fragment to connect another device. MagicDNS names, Tailscale IPv6, Serve HTTPS and Funnel are unsupported. WireGuard encrypts HTTP over the tailnet.
 
-闲置两小时后自动关闭。有任务待确认、等待接手或进行中时，延长至最后一次操作后 24 小时。已认证的请求、本机打开操作和任务命令都会重新计时。重新打开后，过期任务可点**重新发送**。关闭标签页不会立即停服。执行 `annotations close` 停止本机和网络监听并使原链接失效，可加 `--host "$(tailscale ip -4)" --port 4871` 指定一个监听服务。在其他设备上须用最初打印的完整 IP 链接（含网址片段）。不支持 MagicDNS 主机名、Tailscale IPv6、Serve HTTPS 或 Funnel。尾网内的 HTTP 由 WireGuard 加密。
+闲置两小时后自动关闭。有请求尚未接手，或有任务待确认、已同意或进行中时，延长至最后一次操作后 24 小时。已认证的请求、本机打开操作和任务命令都会重新计时。重新打开后，点**重新发送**会把过期请求和补充说明填入追问框，核对后再发送。关闭标签页不会立即停服。执行 `annotations close` 停止本机和网络监听并使原链接失效，可加 `--host "$(tailscale ip -4)" --port 4871` 指定一个监听服务。在其他设备上须用最初打印的完整 IP 链接（含网址片段）。不支持 MagicDNS 主机名、Tailscale IPv6、Serve HTTPS 或 Funnel。尾网内的 HTTP 由 WireGuard 加密。
 
 `--host <ip>` overrides `ANNOTATIONS_HOST` for opening a report. An unset or empty variable defaults to 127.0.0.1. Set it only when you want all opens in that environment to use that address. The Reader checks the local interface and `tailscale ip -4` (including the macOS app CLI). Other specific interface IPs require `--allow-unsafe-host` and may transmit the key and documents in cleartext outside the tailnet. Wildcards and hostnames are refused. `--remote` controls external HTTPS assets only.
 

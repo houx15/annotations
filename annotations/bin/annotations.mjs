@@ -3,6 +3,7 @@ import { commands, help, version } from "./help.mjs";
 import fs from "node:fs";
 import {
   documentPath,
+  typeOf,
   list,
   answer,
   wait,
@@ -67,6 +68,7 @@ async function run() {
         break;
       }
       case "open": {
+        if (!fs.statSync(file).isDirectory()) typeOf(file);
         const { open } = await import("../reader/server.mjs");
         const unknown = args.find(
           (a) =>

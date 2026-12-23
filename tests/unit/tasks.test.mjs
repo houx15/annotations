@@ -363,3 +363,51 @@ test("Cancelling free work ends its claim", async (t) => {
   assert.equal(current().state, "cancelled");
   assert.equal(reader.pending(), false);
 });
+
+test("An untaken live request extends idle time only while still open", async (t) => {
+  const { reader, file, ask, call } = fixture(t);
+  await ask("Imported", null);
+  assert.equal(reader.pending(), false);
+  await ask("Write the report");
+  assert.equal(reader.pending(), true);
+  await answer(file, [{ id: "Q2", text: "Which week?" }], "Agent");
+  assert.equal(reader.pending(), false);
+  const id = await ask("This week", reader, true);
+  assert.equal(reader.pending(), true);
+  const { token } = await call("take", id, { plan: "Write" });
+  await call("finish", token, { summary: "Done" });
+  assert.equal(reader.pending(), false);
+});
+test("Only answered Reader follow-ups leave an unchanged proposal approvable", async (t) => {
+  const { file, reader, ask, decide, take, call, current } = fixture(t);
+  const { taskId } = await take({ cost: "$4" });
+  const offer = current();
+  for (const text of ["Why?", "Per day?"]) {
+    await ask(text, reader, true);
+    await assert.rejects(decide("approve", offer), /changed/);
+    await answer(file, [{ id: "Q1", text: "Two days at $2 each." }], "Agent");
+  }
+  await decide("approve", offer);
+  const { token } = await call("claim", taskId);
+  await call("finish", token, { summary: "Paid" });
+  assert.equal(current().state, "done");
+});
+test("An answered question cannot excuse a different document, price or plan", async (t) => {
+  const { file, reader, ask, decide, take, call, current } = fixture(t);
+  const { taskId } = await take({ cost: "$4" });
+  await ask("Why?", reader, true);
+  await answer(file, [{ id: "Q1", text: "Two records." }], "Agent");
+  fs.appendFileSync(file, " Extra");
+  await assert.rejects(decide("approve"), /changed/);
+  await decide("review");
+  await decide("approve");
+  const { token } = await call("claim", taskId);
+  await call("confirm", token, { plan: "Add one more record", cost: "$6" });
+  await assert.rejects(decide("approve"), /changed/);
+  await decide("review");
+  await decide("approve");
+  const next = await call("claim", taskId);
+  assert.equal(next.cost, "$6");
+  await call("finish", next.token, { summary: "Done" });
+  assert.equal(current().state, "done");
+});

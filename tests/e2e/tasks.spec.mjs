@@ -222,7 +222,7 @@ test("An open result survives a requested edit, suggestion acceptance, reload an
   await page.locator("#origin-link").click();
   await expect(page.locator("article h1")).toHaveText("Storm report");
 });
-test("A cost question leads to review, fresh approval and completion", async ({
+test("An answered cost question restores approval without another review", async ({
   page,
 }) => {
   const { file, task } = await setup(page);
@@ -246,7 +246,7 @@ test("A cost question leads to review, fresh approval and completion", async ({
     "color",
     "rgb(255, 255, 255)",
   );
-  await page.getByText("Review again", { exact: true }).click();
+  await expect(page.getByText("Review again", { exact: true })).toHaveCount(0);
   await expect(page.locator("#counts")).toContainText("1 awaiting approval");
   await expect(page.locator(".task")).toContainText("Buy · Cost $4");
   await expect(task(["claim", taskId])).rejects.toThrow(/changed/);
@@ -260,6 +260,12 @@ test("A new listener can receive a fresh copy of an expired request", async ({
 }) => {
   const { file, task } = await setup(page);
   await ask(page, "six inches", "Write a report");
+  await answer(file, [{ id: "Q1", text: "Which weeks?" }], "Agent");
+  await page.locator("#Q1 textarea").fill("Last two weeks");
+  await page.locator("#Q1 textarea").press("Enter");
+  await expect(page.locator("#Q1 .user-text").last()).toHaveText(
+    "Last two weeks",
+  );
   await task([
     "take",
     (await task(["list"])).requests[0].requestId,
@@ -270,8 +276,13 @@ test("A new listener can receive a fresh copy of an expired request", async ({
   await page.goto(await cli(["open", file, "--no-browser"]));
   await expect(page.locator("article h1")).toHaveText("Storm report");
   await page.getByText("Send again", { exact: true }).click();
+  const draft = page.locator("#Q1 textarea");
+  await expect(draft).toHaveValue("Write a report\n\nLast two weeks");
+  expect((await task(["list"])).requests).toEqual([]);
+  await draft.fill((await draft.inputValue()) + " only");
+  await page.getByRole("button", { name: "Reply", exact: true }).click();
   const next = (await task(["list"])).requests[0];
-  expect(next.text).toBe("Write a report");
+  expect(next.text).toBe("Write a report\n\nLast two weeks only");
   const { token } = await task(["take", next.requestId, "--plan", "Write"]);
   await task(["finish", token, "--summary", "Written"]);
   await expect(page.locator("#Q1 .meta")).toContainText("Done");
@@ -342,4 +353,85 @@ test("A misaddressed wait warns once, then the right address wakes and completes
   const { token } = await task(["claim", taskId]);
   await task(["finish", token, "--summary", "Checked"]);
   await expect(page.locator("#Q1 .meta")).toContainText("Done");
+});
+
+test("One-off skill instructions find a result question and stop after it is answered", async ({
+  page,
+}) => {
+  const { file, task } = await setup(page);
+  await ask(page, "six inches", "Write a report");
+  const { token } = await task([
+    "take",
+    (await task(["list"])).requests[0].requestId,
+    "--plan",
+    "Write",
+  ]);
+  await task(
+    ["finish", token, "--title", "Lake", "--summary", "Levels"],
+    "# Lake\n\nSix inches.",
+  );
+  await page.locator(".result-card").click();
+  await expect(page.locator("article h1")).toHaveText("Lake");
+  await ask(page, "Six inches", "How much?");
+  const steps = fs
+    .readFileSync("annotations/SKILL.md", "utf8")
+    .split("## Work requested")[0];
+  const command = steps.match(
+    /`annotations wait <file> --host <ip> --port <port> --timeout (\d+)`/,
+  );
+  expect(command?.[1]).toBe("3");
+  const once = async () =>
+    JSON.parse(await cli(["wait", file, "--timeout", command[1]]));
+  const result = await once();
+  expect(path.basename(result.document)).toBe("Lake.md");
+  await answer(
+    result.document,
+    [{ id: result.items[0].id, text: "Half a foot." }],
+    "Agent",
+  );
+  await expect(page.locator("#Q1")).toContainText("Half a foot.");
+  expect(await once()).toEqual({ timeout: true });
+});
+test("An unsupported file gets a file error and leaves the current Reader active", async ({
+  page,
+}) => {
+  const { task } = await setup(page);
+  const wrong = test.info().outputPath("notes.txt");
+  fs.writeFileSync(wrong, "Plain text");
+  await expect(cli(["open", wrong, "--no-browser"])).rejects.toThrow(
+    /Markdown or HTML/,
+  );
+  await ask(page, "six inches", "Still here?");
+  expect((await task(["list"])).requests[0].text).toBe("Still here?");
+});
+test("A renamed folder keeps the result title and summary without a link", async ({
+  page,
+}) => {
+  const { file, task } = await setup(page);
+  await ask(page, "six inches", "Write a report");
+  const { token } = await task([
+    "take",
+    (await task(["list"])).requests[0].requestId,
+    "--plan",
+    "Write",
+  ]);
+  await task(
+    ["finish", token, "--title", "Lake", "--summary", "A lower shore"],
+    "# Lake",
+  );
+  await expect(page.locator(".result-card")).toBeVisible();
+  const moved = test.info().outputPath("moved");
+  fs.mkdirSync(moved);
+  for (const name of [
+    file,
+    file + ".annotations.json",
+    file.slice(0, -3) + "-notes",
+  ])
+    fs.renameSync(name, path.join(moved, path.basename(name)));
+  await page.goto(
+    await cli(["open", path.join(moved, path.basename(file)), "--no-browser"]),
+  );
+  await expect(page.locator("#Q1 .task")).toContainText("Lake");
+  await expect(page.locator("#Q1 .task")).toContainText("A lower shore");
+  await expect(page.locator(".result-card")).toHaveCount(0);
 });

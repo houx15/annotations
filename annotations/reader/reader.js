@@ -639,7 +639,7 @@ function unfinished(item) {
       : [],
   );
 }
-function taskBody(task, item, previous) {
+function taskBody(task, item, index) {
   const body = el("div", null, "task");
   const plan = el(
     "p",
@@ -662,15 +662,29 @@ function taskBody(task, item, previous) {
   if (
     task.state === "expired" &&
     !data.commentsOnly &&
-    previous?.role === "user" &&
+    item.thread[index - 1]?.role === "user" &&
     item.status === "answered" &&
     item.thread.filter((m) => m.role === "agent" && m.task).at(-1)?.task ===
       task
   )
     status.append(
-      button(t("Send again", "重新发送"), () =>
-        change("reply", { id: item.id, text: previous.text }),
-      ),
+      button(t("Send again", "重新发送"), () => {
+        // Earlier text may be imported. Only the reader can send the draft.
+        const reply = $(item.id).querySelector("textarea");
+        let start = index - 1;
+        while (start > 0 && !item.thread[start - 1].task) start--;
+        const draft = item.thread
+          .slice(start, index)
+          .filter((m) => m.role === "user")
+          .map((m) => m.text)
+          .join("\n\n");
+        if (!reply.value.startsWith(draft))
+          reply.value = [draft, reply.value].filter(Boolean).join("\n\n");
+        reply.oninput();
+        reply.focus();
+        reply.setSelectionRange(0, 0);
+        reply.scrollTop = 0;
+      }),
     );
   if (task.interactive && ["approval", "changed"].includes(task.state)) {
     const row = el("div", null, "task-actions");
@@ -686,6 +700,7 @@ function taskBody(task, item, previous) {
     status.append(decision("retry", t("Retry", "重试")));
   if (task.interactive && ["ready", "running", "quiet"].includes(task.state))
     status.append(decision("decline", t("Cancel", "不做")));
+  if (task.resultText) body.append(el("p", task.resultText));
   if (task.state === "done" && task.result) {
     const result = task.result;
     const open = button(
@@ -818,7 +833,7 @@ function cardFor(item) {
     if (!agent) content.append(el("p", m.text, "user-text"));
     else {
       content.append(
-        m.task ? taskBody(m.task, item, thread[index - 1]) : answerBody(m.html),
+        m.task ? taskBody(m.task, item, index) : answerBody(m.html),
       );
       if (m.detailHtml || m.detail) {
         const more = el("details");

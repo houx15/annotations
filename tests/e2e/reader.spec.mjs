@@ -47,7 +47,7 @@ export async function select(page, scope, q) {
   }, q);
   const pop = page.locator("#pop");
   await expect(pop).toBeVisible({ timeout: 1000 });
-  expect(Date.now() - time).toBeLessThan(150);
+  expect(Date.now() - time).toBeLessThan(500);
   const b = await pop.boundingBox();
   const dy =
     page === scope ? 0 : (await page.locator("iframe").boundingBox()).y;

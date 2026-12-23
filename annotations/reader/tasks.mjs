@@ -78,6 +78,10 @@ export function taskBoard(commentsOnly = false) {
           state: task.state,
           plan: task.plan,
           step: task.step,
+          resultText:
+            task.state === "done" && task.result
+              ? [task.result.title, task.result.summary].join(" · ")
+              : undefined,
           error: task.error,
           interactive: false,
         };
@@ -136,10 +140,27 @@ export function taskBoard(commentsOnly = false) {
   }
   // A decision covers one version of the proposal, request and source.
   function currentApproval(job, data, item) {
-    return (
-      job.digest === data.documentHash &&
-      job.threadLength === item.thread.length
-    );
+    if (job.revised || job.digest !== data.documentHash) return false;
+    if (job.threadLength === item.thread.length) return true;
+    // Only an explicit new approval can cover a longer thread. Never
+    // reactivate a prior claim based on an answer read from disk.
+    if (
+      job.message.task.state !== "approval" ||
+      item.status !== "answered" ||
+      item.thread.length < job.threadLength
+    )
+      return false;
+    for (let i = job.threadLength; i < item.thread.length; i += 2) {
+      const question = item.thread[i],
+        reply = item.thread[i + 1];
+      if (
+        !valid(job.file, item, question) ||
+        reply?.role !== "agent" ||
+        reply.task
+      )
+        return false;
+    }
+    return true;
   }
   function update(job, message, state, fields = {}) {
     const task = message.task;
@@ -201,6 +222,7 @@ export function taskBoard(commentsOnly = false) {
           : !silent(task) && task.state !== "failed"
       )
         stale();
+      job.revised = false;
       job.digest = data.documentHash;
       job.threadLength = item.thread.length;
       return update(
@@ -215,6 +237,7 @@ export function taskBoard(commentsOnly = false) {
     }
     if (task.state !== "approval") stale();
     if (action !== "approve" || !currentApproval(job, data, item)) stale();
+    job.threadLength = item.thread.length;
     return update(job, message, "ready");
   }
   function command({
@@ -302,6 +325,11 @@ export function taskBoard(commentsOnly = false) {
               cost: line(cost, 60),
               step: null,
             };
+            job.revised =
+              task.cost !== undefined &&
+              (task.plan !== fields.plan ||
+                task.cost !== fields.cost ||
+                job.digest !== data.documentHash);
             job.digest = data.documentHash;
             job.threadLength = item.thread.length;
             return update(job, message, "approval", fields);
@@ -329,6 +357,27 @@ export function taskBoard(commentsOnly = false) {
     );
   }
   function pending() {
+    // Read each document once, even with a long history of answered questions.
+    const checked = new Set();
+    for (const { file, taken } of receipts.values()) {
+      if (taken || checked.has(file)) continue;
+      checked.add(file);
+      try {
+        for (const item of read(file).items) {
+          const latest = item.thread.at(-1);
+          if (
+            !item.deleted &&
+            item.kind === "question" &&
+            item.status === "open" &&
+            valid(file, item, latest) &&
+            !receipts.get(latest.requestId).taken
+          )
+            return true;
+        }
+      } catch {
+        /* Removed document. */
+      }
+    }
     for (const job of jobs.values()) {
       if (!["approval", "ready", "running"].includes(job.message.task.state))
         continue;
