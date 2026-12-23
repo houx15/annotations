@@ -4,8 +4,20 @@ const $ = (id) => document.getElementById(id),
   article = $("article");
 const request = window.readerFetch;
 const params = new URLSearchParams(location.search);
-const file = params.get("file");
-const query = "?file=" + encodeURIComponent(file);
+const rootFile = params.get("file");
+const resultIds = params.getAll("result");
+const file = resultIds.length
+  ? JSON.stringify([rootFile, ...resultIds])
+  : rootFile;
+const documentQuery = (ids) =>
+  "?file=" +
+  encodeURIComponent(rootFile) +
+  ids.map((id) => "&result=" + encodeURIComponent(id)).join("");
+const query = documentQuery(resultIds);
+let restoreNote = params.get("focus"),
+  quietTimer;
+const annotationOnly = () => data.commentsOnly;
+
 const zh = (localStorage.language || navigator.language).startsWith("zh");
 const t = (en, cn) => (zh ? cn : en);
 const narrow = matchMedia("(max-width: 740px)");
@@ -226,6 +238,15 @@ function surfaceEvent(m) {
     if (frame && Number.isFinite(m.height))
       frame.style.height = Math.min(2e6, m.height) + "px";
     layout();
+    if (restoreNote && /^Q[1-9]\d*$/.test(restoreNote)) {
+      const id = restoreNote;
+      restoreNote = null;
+      focusNote(id);
+      if (tops[id] != null) {
+        scrollTo(0, tops[id] + (frame ? $("paper").offsetTop : 0) - 160);
+        send({ kind: "jump", id });
+      }
+    }
   }
   if (m.kind === "focus" && /^[QHE]\d+$/.test(m.id)) focusNote(m.id);
   if (m.kind === "select") {
@@ -331,16 +352,16 @@ function menu() {
     "M4 16l-1 5 5-1 13-13-5-5z M13 5l5 5",
   ];
   show(
-    ...[t("Ask", "提问"), t("Highlight", "高亮"), t("Edit", "编辑")].map(
-      (label, i) => {
+    ...[t("Ask", "提问"), t("Highlight", "高亮"), t("Edit", "编辑")]
+      .slice(0, annotationOnly() ? 2 : 3)
+      .map((label, i) => {
         const b = button(label, [ask, highlight, edit][i]);
         b.insertAdjacentHTML(
           "afterbegin",
           '<svg viewBox="0 0 24 24"><path d="' + icons[i] + '"/></svg>',
         );
         return b;
-      },
-    ),
+      }),
   );
 }
 function compose(action, initial, submit, label = t("Send", "发送")) {
@@ -414,6 +435,7 @@ async function highlight() {
   timer = setTimeout(closePop, 3000);
 }
 function edit() {
+  if (annotationOnly()) return;
   const s = selection;
   const before = frame
     ? s.quote
@@ -459,6 +481,7 @@ function edit() {
 function suggestion(card, item, index) {
   const s = item.thread[index].suggestion;
   card.append(el("del", s.old), el("ins", s.new));
+  if (s.state === "pending" && annotationOnly()) return;
   if (s.state === "pending")
     for (const [action, label] of [
       ["accept", t("Accept", "接受")],
@@ -516,7 +539,7 @@ function suggestion(card, item, index) {
 }
 function editCard(card, item) {
   card.append(el("del", item.before), el("ins", item.after));
-  if (item.status === "applied")
+  if (item.status === "applied" && !annotationOnly())
     card.append(
       button(t("Revert", "还原"), () => change("revert", { id: item.id })),
     );
@@ -590,29 +613,171 @@ function answerBody(html) {
   const body = el("div", null, "answer-body");
   body.innerHTML = html;
   for (const link of body.querySelectorAll("a[href]")) {
+    if (link.getAttribute("href").startsWith("#")) continue;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
   }
   return body;
+}
+const taskLabels = {
+  expired: t("Session ended", "会话已结束"),
+  changed: t("Content changed", "内容有变"),
+  approval: t("Waiting for approval", "等你确认"),
+  ready: t("Waiting for agent", "等待接手"),
+  running: t("In progress", "进行中"),
+  quiet: t("No recent activity", "没有动静"),
+  done: t("Done", "已完成"),
+  failed: t("Failed", "失败"),
+  cancelled: t("Cancelled", "已取消"),
+};
+function unfinished(item) {
+  return item.thread.flatMap((m) =>
+    m.role === "agent" &&
+    m.task?.interactive &&
+    ["approval", "changed", "ready", "running", "quiet"].includes(m.task.state)
+      ? [m.task.state]
+      : [],
+  );
+}
+function taskBody(task, item, index) {
+  const body = el("div", null, "task");
+  const plan = el(
+    "p",
+    task.plan + (task.cost ? t(" · Cost ", " · 费用 ") + task.cost : ""),
+  );
+  body.append(plan);
+  const label = taskLabels[task.state];
+  const status = el("div", null, "task-status " + task.state);
+  status.setAttribute("role", "status");
+  status.append(el("strong", label));
+  if (task.step || task.error)
+    status.append(el("span", task.step || task.error));
+  body.append(status);
+  const decision = (action, label, cls) =>
+    button(
+      label,
+      () => change(action, { taskId: task.id, revision: task.revision }),
+      cls,
+    );
+  if (
+    task.state === "expired" &&
+    !data.commentsOnly &&
+    item.thread[index - 1]?.role === "user" &&
+    item.status === "answered" &&
+    item.thread.filter((m) => m.role === "agent" && m.task).at(-1)?.task ===
+      task
+  )
+    status.append(
+      button(t("Send again", "重新发送"), () => {
+        // Earlier text may be imported. Only the reader can send the draft.
+        const reply = $(item.id).querySelector("textarea");
+        let start = index - 1;
+        while (start > 0 && !item.thread[start - 1].task) start--;
+        const draft = item.thread
+          .slice(start, index)
+          .filter((m) => m.role === "user")
+          .map((m) => m.text)
+          .join("\n\n");
+        if (!reply.value.startsWith(draft))
+          reply.value = [draft, reply.value].filter(Boolean).join("\n\n");
+        reply.oninput();
+        reply.focus();
+        reply.setSelectionRange(0, 0);
+        reply.scrollTop = 0;
+      }),
+    );
+  if (task.interactive && ["approval", "changed"].includes(task.state)) {
+    const row = el("div", null, "task-actions");
+    row.append(
+      task.state === "changed"
+        ? decision("review", t("Review again", "重新确认"), "primary")
+        : decision("approve", t("Approve", "同意"), "primary"),
+      decision("decline", t("Decline", "不做")),
+    );
+    body.append(row);
+  }
+  if (task.interactive && ["failed", "quiet"].includes(task.state))
+    status.append(decision("retry", t("Retry", "重试")));
+  if (task.interactive && ["ready", "running", "quiet"].includes(task.state))
+    status.append(decision("decline", t("Cancel", "不做")));
+  if (task.resultText) body.append(el("p", task.resultText));
+  if (task.state === "done" && task.result) {
+    const result = task.result;
+    const open = button(
+      "",
+      async () => {
+        const target = documentQuery([...resultIds, result.id]);
+        const response = await request("/state" + target);
+        if (!response.ok) throw Error(t("Result unavailable.", "成果不可用。"));
+        history.replaceState(
+          null,
+          "",
+          query +
+            "&focus=" +
+            encodeURIComponent(item.id) +
+            (remote ? "&remote=1" : ""),
+        );
+        location.assign(target + (remote ? "&remote=1" : ""));
+      },
+      "result-card",
+    );
+    const text = el("span");
+    text.append(el("strong", result.title), el("small", result.summary));
+    open.append(icon("document"), text, icon("next"));
+    body.append(open);
+  }
+  return body;
+}
+function originLink(parent) {
+  let back = $("origin-link");
+  if (!back) {
+    back = el("button");
+    back.id = "origin-link";
+    $("paper").prepend(back);
+  }
+  back.onclick = () =>
+    location.assign(
+      documentQuery(resultIds.slice(0, -1)) +
+        (remote ? "&remote=1" : "") +
+        (parent.id ? "&focus=" + encodeURIComponent(parent.id) : ""),
+    );
+  back.replaceChildren(
+    icon("back"),
+    el(
+      "span",
+      t("Back to ", "返回原文 · ") +
+        parent.document +
+        (parent.id ? " · " + parent.id : ""),
+    ),
+  );
+  back.title = parent.quote || "";
 }
 function cardFor(item) {
   const { id, kind, anchor, status, thread } = item;
   const card = el("div", null, "card");
   card.id = id;
   card.tabIndex = 0;
+  const active = unfinished(item);
+  const state =
+    active.find((s) => s === "approval") ??
+    active.at(-1) ??
+    (status === "answered"
+      ? thread.filter((m) => m.role === "agent" && m.task).at(-1)?.task.state
+      : null);
   const meta = el("div", null, "meta");
   meta.append(
     el("span", null, "dot " + status),
     id +
       " · " +
-      {
-        open: t("Open", "待回答"),
-        answered: t("Answered", "已回答"),
-        resolved: t("Resolved", "已解决"),
-        none: t("Highlight", "高亮"),
-        applied: t("Edit", "编辑"),
-        reverted: t("Reverted", "已还原"),
-      }[status],
+      (taskLabels[state] ??
+        {
+          open: t("Open", "待回答"),
+          answered: t("Answered", "已回答"),
+          resolved: t("Resolved", "已解决"),
+          none: t("Highlight", "高亮"),
+          applied: t("Edit", "编辑"),
+          reverted: t("Reverted", "已还原"),
+        }[status]),
   );
   if (kind === "highlight") {
     const swatch = meta.firstElementChild;
@@ -622,6 +787,12 @@ function cardFor(item) {
   const quote = el("div", anchor.quote, "quote");
   quote.style.borderColor = colors[item.color] || "#9fb1c2";
   card.append(meta, quote);
+  const original = thread.find((m) => m.role === "agent" && m.task?.result)
+    ?.task.result.quote;
+  if (original && original !== anchor.quote)
+    card.append(el("small", t("Original passage · ", "原引文 · ") + original));
+  else if (original && anchor.state === "moved")
+    card.append(el("small", t("Passage moved", "原文位置已更新")));
   card.onclick = (e) => {
     if (e.target.closest("button,textarea,a,summary") || tops[id] == null)
       return;
@@ -638,30 +809,47 @@ function cardFor(item) {
     avatar.setAttribute("role", "img");
     avatar.setAttribute(
       "aria-label",
-      agent ? t("AI assistant", "智能体") : t("Reader", "读者"),
+      agent ? m.agent || t("AI assistant", "智能体") : t("Reader", "读者"),
     );
-    avatar.append(icon(agent ? "bot" : "user-round"));
+    const symbol = agent ? "bot" : "user-round";
+    const hasIcon = $("icon-" + symbol);
+    if (hasIcon) avatar.append(icon(symbol));
+    else message.style.display = "block";
     const time = new Date(m.at).toLocaleTimeString();
     const content = el("div", null, "message-content");
     message.append(
-      avatar,
-      el("small", agent ? m.agent + " · " + time : time),
+      ...(hasIcon ? [avatar] : []),
+      el(
+        "small",
+        agent
+          ? m.agent + " · " + time
+          : hasIcon
+            ? time
+            : t("Reader", "读者") + " · " + time,
+      ),
       content,
     );
     card.append(message);
     if (!agent) content.append(el("p", m.text, "user-text"));
     else {
-      content.append(answerBody(m.html));
-      if (m.detailHtml) {
+      content.append(
+        m.task ? taskBody(m.task, item, index) : answerBody(m.html),
+      );
+      if (m.detailHtml || m.detail) {
         const more = el("details");
-        more.append(el("summary", t("More", "详情")), answerBody(m.detailHtml));
+        more.append(
+          el("summary", t("More", "详情")),
+          m.detailHtml
+            ? answerBody(m.detailHtml)
+            : el("div", m.detail, "user-text"),
+        );
         content.append(more);
       }
       for (const src of m.sources || []) {
         const ref = el("small", src, "source");
         if (/^https?:\/\//i.test(src.trim())) {
           const a = el("a", src);
-          a.href = src;
+          a.href = src.trim();
           a.target = "_blank";
           a.rel = "noopener noreferrer";
           ref.replaceChildren(a);
@@ -701,7 +889,8 @@ function cardFor(item) {
   );
   remove.title = t("Delete", "删除");
   remove.setAttribute("aria-label", remove.title);
-  remove.append(icon("trash"));
+  if ($("icon-trash")) remove.append(icon("trash"));
+  else remove.textContent = remove.title;
   card.append(remove);
   return card;
 }
@@ -716,6 +905,8 @@ function cards() {
         a.anchor.start - b.anchor.start,
     );
   const children = [];
+  const typing = document.activeElement?.closest(".card textarea");
+  const selection = typing && [typing.selectionStart, typing.selectionEnd];
   if (items[0]?.anchor.state === "orphaned")
     children.push(el("h3", t("Passage no longer found", "未找到原文")));
   resize.disconnect();
@@ -739,6 +930,13 @@ function cards() {
     children.length !== margin.children.length
   )
     margin.replaceChildren(...children);
+  if (typing && !typing.isConnected) {
+    const input = $(typing.closest(".card")?.id)?.querySelector("textarea");
+    if (input) {
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(...selection);
+    }
+  }
   margin.dataset.empty = t("No matching notes", "暂无符合条件的批注");
   layout();
 }
@@ -813,6 +1011,29 @@ async function load() {
     if (n !== seq) return;
   }
   data = { ...data, export: null, ...next };
+  if (data.parent) {
+    $("name").textContent = document.title = data.document;
+    $("path").textContent =
+      t("From ", "来自 ") + data.parent.document + " · " + data.parent.id;
+    originLink(data.parent);
+  }
+  clearTimeout(quietTimer);
+  let nextCheck = Infinity;
+  for (const item of data.items)
+    for (const m of item.thread) {
+      if (
+        m.role === "agent" &&
+        m.task?.state === "running" &&
+        m.task.interactive
+      )
+        nextCheck = Math.min(nextCheck, m.task.quietAt - data.serverTime);
+    }
+  if (Number.isFinite(nextCheck))
+    quietTimer = setTimeout(
+      () => load().catch((e) => toast(e.message)),
+      Math.max(1000, nextCheck + 100),
+    );
+
   if (next.source !== undefined) {
     const old = [...article.querySelectorAll("h1,h2,h3")]
       .filter((h) => h.getBoundingClientRect().top < 100)
@@ -869,13 +1090,32 @@ async function load() {
       }
     }
   }
-  $("counts").textContent = ["open", "answered", "resolved"]
-    .map(
-      (s, i) =>
-        data.items.filter((a) => a.status === s).length +
-        " " +
-        t(s, ["待回答", "已回答", "已解决"][i]),
+  const counts = { open: 0, answered: 0, resolved: 0, task: 0, approval: 0 };
+  for (const item of data.items) {
+    const active = unfinished(item);
+    for (const state of active)
+      counts[
+        state === "approval" || state === "changed" ? "approval" : "task"
+      ]++;
+    if (
+      (!active.length || item.status === "open") &&
+      Object.hasOwn(counts, item.status)
     )
+      counts[item.status]++;
+  }
+  const labels = {
+    open: t("open", "待回答"),
+    answered: t("answered", "已回答"),
+    resolved: t("resolved", "已解决"),
+    approval: t("awaiting approval", "项等你确认"),
+    task: t(counts.task === 1 ? "task" : "tasks", "项任务"),
+  };
+  const order =
+    counts.task || counts.approval
+      ? ["approval", "task", "open", "answered"].filter((k) => counts[k])
+      : ["open", "answered", "resolved"];
+  $("counts").textContent = order
+    .map((key) => counts[key] + " " + labels[key])
     .join(" · ");
   const exported = data.documentType === "markdown" && !!data.export;
   $("exported").hidden = !exported;
@@ -893,16 +1133,24 @@ async function load() {
             "导出后文件有改动。请先核对导出标记和备份，再清除导出。",
           );
   }
-  $("clean").hidden = !data.export;
-  $("export").hidden = exported;
+  $("clean").hidden = annotationOnly() || !data.export;
+  $("export").hidden = annotationOnly() || exported;
   $("export").disabled = !!data.export;
   watch();
   cards();
   paint();
 }
-$("name").textContent = document.title =
-  file?.split("/").pop() || "Annotations";
-$("path").textContent = file || "annotations open <path>";
+$("name").textContent = document.title = resultIds.length
+  ? t("Result", "成果文档")
+  : rootFile?.split("/").pop() || "Annotations";
+$("path").textContent = rootFile || "annotations open <path>";
+if (resultIds.length)
+  originLink({
+    document:
+      resultIds.length === 1
+        ? rootFile.split("/").pop()
+        : t("Previous document", "上一级文档"),
+  });
 $("language").textContent = t("中文", "English");
 $("language").onclick = () => {
   localStorage.language = zh ? "en" : "zh";
@@ -938,6 +1186,7 @@ window.ondragover = (e) => e.preventDefault();
 window.ondrop = async (e) => {
   e.preventDefault();
   const dropped = e.dataTransfer.files[0];
+  if (data.parent) return;
   const path =
     dropped?.path || file?.slice(0, file.lastIndexOf("/") + 1) + dropped?.name;
   const url = "?file=" + encodeURIComponent(path);
@@ -984,6 +1233,12 @@ async function networkEvents(refresh) {
     setTimeout(() => networkEvents(refresh), 2000);
 }
 if (file && !restoring) {
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) {
+      restoreNote = new URLSearchParams(location.search).get("focus");
+      refresh();
+    }
+  });
   const refresh = () =>
     load().catch((e) => {
       if ($("toast")) toast(e.message);

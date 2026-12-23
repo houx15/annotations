@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.1.0
+
+- Ask for work in a Reader thread, check a plan and cost, follow real steps, retry or open an annotated Markdown result beside the original.
+- Add listener-wide `--comments-only` sharing and local CLI task claims. Imported messages remain answerable without authorizing work.
+- Keep details and Delete visible with old Reader shells. Bound reply math, scope footnotes, name agent avatars, trim source links and remove NUL from exported Markdown.
+
+可在批注里交代工作、确认费用、查看进度并打开新文档继续批注。共享时可用 `--comments-only`。旧批注仍可回答，不会自动派活。
+
 ## v1.0.2
 
 - Render Markdown in short answers and expanded details. Keep line breaks in questions and answers, and scroll wide tables and code within each card.

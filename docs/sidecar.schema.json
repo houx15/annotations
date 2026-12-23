@@ -107,7 +107,9 @@
             "new": { "type": "string" },
             "state": { "enum": ["pending", "accepted", "rejected"] }
           }
-        }
+        },
+        "requestId": { "type": "string", "minLength": 1 },
+        "task": { "$ref": "#/$defs/task" }
       },
       "if": { "properties": { "role": { "const": "agent" } } },
       "then": { "required": ["agent"] }
@@ -144,6 +146,52 @@
       },
       "if": { "properties": { "kind": { "const": "edit" } } },
       "then": { "required": ["before", "after", "pos", "afterHash"] }
+    },
+    "task": {
+      "type": "object",
+      "required": ["id", "requestId", "state", "plan", "revision", "updatedAt"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "requestId": { "type": "string", "minLength": 1 },
+        "state": {
+          "enum": [
+            "approval",
+            "ready",
+            "running",
+            "failed",
+            "done",
+            "cancelled"
+          ]
+        },
+        "revision": { "type": "string", "minLength": 1 },
+        "plan": { "type": "string", "minLength": 1 },
+        "cost": { "type": "string", "minLength": 1 },
+        "updatedAt": { "$ref": "#/$defs/time" },
+        "step": { "type": ["string", "null"] },
+        "error": { "type": ["string", "null"] },
+        "result": { "$ref": "#/$defs/result" }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "identity",
+        "digest",
+        "title",
+        "summary",
+        "quote"
+      ],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "name": { "type": "string", "minLength": 1 },
+        "identity": { "type": "string", "minLength": 1 },
+        "digest": { "$ref": "#/$defs/hash" },
+        "title": { "type": "string", "minLength": 1 },
+        "summary": { "type": "string", "minLength": 1 },
+        "quote": { "type": "string", "minLength": 1 }
+      }
     }
   }
 }

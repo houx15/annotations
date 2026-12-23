@@ -33,6 +33,7 @@ select:hover {
   background: #ebefed;
 }
 button.primary,
+.card button.primary,
 #export {
   background: var(--ink);
   color: white;
@@ -611,5 +612,129 @@ main.closed {
   }
   textarea {
     font-size: 16px;
+  }
+}
+
+.task {
+  font:
+    15px/1.65 -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    sans-serif;
+}
+.task p {
+  margin: 0;
+}
+.task-status,
+.task-actions,
+#origin-link {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.task-status {
+  color: #536662;
+  margin-top: 8px;
+  font-size: 14px;
+  flex-wrap: wrap;
+}
+.task-status strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.task-status strong::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  display: inline-block;
+  background: currentColor;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.task-status.running strong,
+.task-status.approval strong,
+.task-status.ready strong {
+  color: #865e1d;
+}
+.task-status.changed strong,
+.task-status.failed strong,
+.task-status.quiet strong {
+  color: #984a36;
+}
+.task-status.cancelled strong {
+  color: #627077;
+}
+.task-status button {
+  color: var(--ink);
+  font-weight: 600;
+  min-height: 44px;
+}
+.task-actions {
+  margin: 10px 0;
+}
+.task-actions button {
+  min-height: 44px;
+  min-width: 84px;
+  font-size: 15px;
+}
+.task-actions button:not(.primary) {
+  border: 1px solid #cbd9d2;
+  color: var(--ink);
+}
+.card .result-card {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  margin-top: 10px;
+  padding: 12px 10px;
+  gap: 10px;
+  width: 100%;
+  white-space: normal;
+  background: #f0f6f2;
+  color: #2e5547;
+  border: 1px solid #cdded3;
+  border-radius: 9px;
+}
+.card .result-card:hover {
+  background: #e5f0e9;
+}
+.result-card span {
+  flex: 1;
+  min-width: 0;
+}
+.result-card strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+.result-card small {
+  display: block;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #526b63;
+}
+.result-card .icon:first-child {
+  width: 24px;
+  height: 26px;
+  stroke-width: 1.6;
+}
+#origin-link {
+  max-width: 94%;
+  margin: 16px 3% 0;
+  color: var(--ink);
+  font-weight: 550;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+#origin-link .icon {
+  flex: none;
+}
+@media (max-width: 740px) {
+  #margin:has(.task) {
+    max-height: 53dvh;
+  }
+  main:not(.closed):has(.task) {
+    padding-bottom: 53dvh;
   }
 }

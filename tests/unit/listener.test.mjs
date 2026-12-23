@@ -11,7 +11,11 @@ import {
   verifyInterface,
 } from "../../annotations/reader/address.mjs";
 import { guard } from "../../annotations/reader/access.mjs";
-import { register } from "../../annotations/reader/control.mjs";
+import {
+  register,
+  taskRequest,
+  readyTasks,
+} from "../../annotations/reader/control.mjs";
 import { assetRoots, resources } from "../../annotations/reader/assets.mjs";
 import { serve } from "../../annotations/reader/server.mjs";
 
@@ -50,7 +54,7 @@ test("Tailscale IPv6 fails before opening a socket or querying the CLI", async (
 
 // Exercise the network gate and the real private control socket in isolation.
 // Bind this test only to loopback, without requiring a Tailscale installation.
-async function gated(t, idle) {
+async function gated(t, idle, options) {
   const address = readerAddress("127.0.0.1", port);
   const files = new Set();
   const server = http.createServer(async (req, res) => {
@@ -76,6 +80,7 @@ async function gated(t, idle) {
       return s;
     },
     idle,
+    options,
   );
   server.listen(port, address.host);
   t.after(() => {
@@ -307,4 +312,47 @@ test("loopback uses private registration, authenticated reads and writes, and ta
   assert.equal(JSON.parse(result.stdout).closed, 1);
   await stopped;
   assert.equal(server.listening, false);
+});
+
+test(
+  "Task commands reset idle expiry and pending work extends it only to the task limit",
+  { timeout: 4000 },
+  async (t) => {
+    const { address, server, files } = await gated(t, 350, {
+      task: ({ op }) => ({ op }),
+      pending: () => true,
+      taskIdleMs: 850,
+    });
+    const closed = once(server, "close");
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    assert.equal((await taskRequest(address, { op: "step" })).op, "step");
+    await new Promise((resolve) => setTimeout(resolve, 690));
+    assert.ok(server.listening);
+    await closed;
+    assert.equal(files.size, 0);
+  },
+);
+
+test("A wait without flags uses a unique local owner and refuses ambiguity", async (t) => {
+  const options = { poll: async () => [{ taskId: "test" }] };
+  const { address } = await gated(t, 5000, options);
+  // Keep discovery isolated from any other Readers on the test machine.
+  const original = fs.readdirSync;
+  const names = [address.port + "-" + address.host + ".sock"];
+  fs.readdirSync = (dir, ...args) =>
+    dir === "/tmp/annotations-" + process.getuid()
+      ? names
+      : original(dir, ...args);
+  try {
+    const result = await readyTasks(undefined, "sample.md", ["test"]);
+    assert.equal(result[0].port, address.port);
+    assert.equal(result[0].host, address.host);
+    names.push(names[0]);
+    await assert.rejects(
+      readyTasks(undefined, "sample.md", ["test"]),
+      /Multiple Readers/,
+    );
+  } finally {
+    fs.readdirSync = original;
+  }
 });

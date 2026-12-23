@@ -57,6 +57,7 @@ export function guard(
   clear,
   body,
   idleMs = 2 * 60 * 60 * 1000,
+  options = {},
 ) {
   const token = randomBytes(32).toString("base64url");
   const matches = (value) =>
@@ -69,7 +70,12 @@ export function guard(
   const sockets = new Set();
   function reset() {
     clearTimeout(timer);
-    timer = setTimeout(stop, idleMs);
+    timer = setTimeout(() => {
+      const limit = options.taskIdleMs ?? 24 * 60 * 60 * 1000;
+      if (options.pending?.() && limit > idleMs)
+        timer = setTimeout(stop, limit - idleMs);
+      else stop();
+    }, idleMs);
   }
   function stop() {
     if (stopped) return;
@@ -96,6 +102,16 @@ export function guard(
       },
       stop,
       body,
+      {
+        ...options,
+        task:
+          options.task &&
+          (async (payload) => {
+            const result = await options.task(payload);
+            reset();
+            return result;
+          }),
+      },
     );
     reset();
   });

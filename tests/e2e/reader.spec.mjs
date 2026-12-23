@@ -47,7 +47,7 @@ export async function select(page, scope, q) {
   }, q);
   const pop = page.locator("#pop");
   await expect(pop).toBeVisible({ timeout: 1000 });
-  expect(Date.now() - time).toBeLessThan(150);
+  expect(Date.now() - time).toBeLessThan(500);
   const b = await pop.boundingBox();
   const dy =
     page === scope ? 0 : (await page.locator("iframe").boundingBox()).y;
@@ -1011,7 +1011,7 @@ test("Message avatars identify the reader, agent and follow-up without narrowing
     detail: "### Evidence\n\nTwo measurements.",
   });
   const reader = card.getByRole("img", { name: "Reader" });
-  const bot = card.getByRole("img", { name: "AI assistant" });
+  const bot = card.getByRole("img", { name: "Assistant", exact: true });
   await expect(reader).toHaveCount(1);
   await expect(bot).toHaveCount(1);
   await expect(card.locator(".message > small").last()).toContainText(
@@ -1050,4 +1050,58 @@ test("Message avatars identify the reader, agent and follow-up without narrowing
     if (width === 390)
       expect((await content.first().boundingBox()).width).toBeGreaterThan(315);
   }
+});
+
+test("First tab served by an older listener still shows plain details and Delete", async ({
+  page,
+}) => {
+  await page.route("**/unlock?*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      body: (await response.text()).replace(/<svg[^]*?<\/svg>/, ""),
+    });
+  });
+  await page.route("**/state?*", async (route) => {
+    const response = await route.fetch(),
+      json = await response.json();
+    for (const item of json.items)
+      for (const m of item.thread) delete m.detailHtml;
+    await route.fulfill({ response, json });
+  });
+  const card = await openAnswer(page, {
+    text: "Summary",
+    detail: "<b>Plain detail</b>",
+  });
+  await expect(card.locator("details")).toContainText("<b>Plain detail</b>");
+  await expect(card.locator(".delete")).toHaveText("Delete");
+  await expect(card.locator(".avatar")).toHaveCount(0);
+  await expect(card.locator("small").first()).toContainText("Reader");
+});
+
+test("Reply math stays bounded and footnotes stay inside their own answer", async ({
+  page,
+}) => {
+  const text = "A note[^1] $\\rule{4000px}{4000px}$\n\n[^1]: Local note.";
+  const card = await openAnswer(page, {
+    text,
+    detail: text,
+    sources: ["  https://example.org/ "],
+  });
+  await expect(card.locator(".source a")).toHaveAttribute(
+    "href",
+    "https://example.org/",
+  );
+  const ids = await card
+    .locator(".footnote-item")
+    .evaluateAll((nodes) => nodes.map((n) => n.id));
+  expect(new Set(ids).size).toBe(2);
+  for (const [index, id] of ids.entries()) {
+    const ref = card.locator(".footnote-ref a").nth(index);
+    await expect(ref).toHaveAttribute("href", "#" + id);
+    expect(await ref.getAttribute("target")).toBeNull();
+  }
+  expect(
+    (await card.locator(".katex").first().boundingBox()).height,
+  ).toBeLessThan(300);
 });

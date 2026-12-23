@@ -34,7 +34,7 @@ test -r "$HOME/.agents/skills/annotations/SKILL.md"
 test -r "$HOME/.claude/skills/annotations/SKILL.md"
 ```
 
-Expect the CLI under `~/.local/bin`, version `1.0.2` and usage text. Add the PATH line to your shell profile if needed (for example, `~/.zprofile` for macOS login shells using zsh). The installer copies the runtime, so the checkout is optional after the walkthrough. Restart the agent session to refresh its skills.
+Expect the CLI under `~/.local/bin`, version `1.1.0` and usage text. Add the PATH line to your shell profile if needed (for example, `~/.zprofile` for macOS login shells using zsh). The installer copies the runtime, so the checkout is optional after the walkthrough. Restart the agent session to refresh its skills.
 
 | Agent | Installed under | Try in a new session |
 | --- | --- | --- |
@@ -74,6 +74,18 @@ The full URL contains a private key, even on loopback. Keep it out of shared cha
 | Export annotations | 导出批注 | Embed threads as CriticMarkup or HTML |
 | Clean exported annotations | 清除导出 | Remove exported markup and keep the sidecar |
 
+## Ask for work in a comment
+
+Write “Compare the two weekends and make a one-page staffing brief” in **Ask** or a follow-up. Have your agent answer annotations once or as you go. It posts a one-line plan before starting. You can ask other questions while it works. A single agent answers between steps or when it finishes. The Reader never starts a model itself.
+
+The agent may research, inspect project material read-only, write a new Markdown file and revise that result when you ask inside its card. It must ask before editing the original or code, running an experiment or spending money. Check the action and cost in the thread and tap **Approve** or **Decline**. If the document, plan or price changes, choose **Review again**. An unanswered follow-up also pauses approval. Once the agent answers a question about an unchanged proposal, you can approve it directly. About 15 minutes without a new step offers **Retry**. A late answer still counts until you retry. For paid work, check whether anything was charged before trying again.
+
+Tap a result card to read and annotate the new document in the same tab. **Back to** returns to the passage or its saved quote if the text disappeared. For `report.md`, a brief titled “Weekend staffing” lives at `report-notes/Weekend staffing.md`. A duplicate gets `-2` and so on. The card follows the filename through edits and replacements. You can edit the result and accept suggestions there. Waiting on the original also picks up questions and approvals in nested results.
+
+[Another answer during a task](docs/images/task-desktop.png) · [Result card on a phone](docs/images/task-phone.png) · [Follow-up in the new document](docs/images/task-follow-up.png)
+
+**Sharing a computer or tailnet?** Anyone who can reach the Reader and has its full link can normally read and edit all documents on that listener, request work and approve costs. Use `annotations open report.md --comments-only --port 4873` for shared reading and comments without task requests, approvals or browser writes to source files. The option applies to the entire listener. Use another port or stop that listener before changing mode. Processes running as your OS account still have your file permissions.
+
 ## Read on a phone over Tailscale
 
 Connect both devices to your tailnet. On the computer with the file, check that `tailscale ip -4` prints its own IPv4 address. Use a dedicated port for a private document.
@@ -85,7 +97,7 @@ annotations open report.md --host "$ip" --port 4872 --no-browser
 
 Open the **full printed link**, including the fragment, on the phone. Long-press a passage, tap **Ask**, then tap **Notes** for replies. Keep the link out of logs, screenshots and issues. Anyone who can reach the listener and has the link can **read and edit every document opened on that address and port**. Tailscale encrypts the HTTP traffic between peers. Use the IP directly. MagicDNS, proxies and Tailscale IPv6 are unsupported.
 
-Closing a tab leaves the server running. Revoke the links with `annotations close --host "$ip" --port 4872`. All listeners expire after two hours without an authenticated request or local open. `annotations close` without filters stops all your loopback and network Readers and revokes their links.
+Closing a tab leaves the server running. Revoke the links with `annotations close --host "$ip" --port 4872`. The Reader closes after two idle hours, or 24 hours from the last action with an untaken request or a waiting, approved or running task. Authenticated requests, local opens and task commands reset the timer. After reopening, **Send again** puts an expired request and its clarifications in the reply box for you to check and send. `annotations close` without filters stops all your loopback and network Readers and revokes their links.
 
 ## Privacy and network access
 
@@ -94,6 +106,10 @@ Closing a tab leaves the server running. Revoke the links with `annotations clos
 - Your chosen agent may send document content, questions and tool output to its provider. Its permissions and privacy settings apply. Reading and highlighting work without an agent.
 - Network access to the Reader requires a network host, set explicitly or via `ANNOTATIONS_HOST`. Force loopback with `--host 127.0.0.1`. Avoid `--allow-unsafe-host` because other networks may expose documents and keys in cleartext.
 - HTML scripts run in a sandbox. External HTTPS assets are blocked by default. **Allow for this file** or `--remote` lets the browser contact external sites and load resources including scripts. Only enable this for trusted reports. Following external links also contacts other sites.
+
+Only questions and follow-ups received by this running Reader can start work. Imported or older comments can still be answered. After a restart, ask again to request work. The skill limits project reading to the containing Git repository or the document folder, excluding credentials, hidden entries and links outside it. These are instructions for an agent with its host’s permissions. The Reader enforces task admission, decisions, output paths and card targets. It does not sandbox an agent.
+
+The first document result creates a local signing key in `~/.local/share/annotations/result-key` so cards can reopen after a restart. Keep it private. Losing the key or moving projects between computers leaves the Markdown files readable directly. Close and reopen older listeners after an upgrade and use the new link. Older Readers show task summaries as ordinary answers, without cards or controls. New fields are optional in sidecar v1. Back up the sidecar before downgrading because older writers may discard fields.
 
 ## FAQ and troubleshooting
 
