@@ -1051,3 +1051,30 @@ test("Message avatars identify the reader, agent and follow-up without narrowing
       expect((await content.first().boundingBox()).width).toBeGreaterThan(315);
   }
 });
+
+test("First tab served by an older listener still shows plain details and Delete", async ({
+  page,
+}) => {
+  await page.route("**/unlock?*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      body: (await response.text()).replace(/<svg[^]*?<\/svg>/, ""),
+    });
+  });
+  await page.route("**/state?*", async (route) => {
+    const response = await route.fetch(),
+      json = await response.json();
+    for (const item of json.items)
+      for (const m of item.thread) delete m.detailHtml;
+    await route.fulfill({ response, json });
+  });
+  const card = await openAnswer(page, {
+    text: "Summary",
+    detail: "<b>Plain detail</b>",
+  });
+  await expect(card.locator("details")).toContainText("<b>Plain detail</b>");
+  await expect(card.locator(".delete")).toHaveText("Delete");
+  await expect(card.locator(".avatar")).toHaveCount(0);
+  await expect(card.locator("small").first()).toContainText("Reader");
+});

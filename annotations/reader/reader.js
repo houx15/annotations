@@ -640,21 +640,36 @@ function cardFor(item) {
       "aria-label",
       agent ? t("AI assistant", "智能体") : t("Reader", "读者"),
     );
-    avatar.append(icon(agent ? "bot" : "user-round"));
+    const symbol = agent ? "bot" : "user-round";
+    const hasIcon = $("icon-" + symbol);
+    if (hasIcon) avatar.append(icon(symbol));
+    else message.style.display = "block";
     const time = new Date(m.at).toLocaleTimeString();
     const content = el("div", null, "message-content");
     message.append(
-      avatar,
-      el("small", agent ? m.agent + " · " + time : time),
+      ...(hasIcon ? [avatar] : []),
+      el(
+        "small",
+        agent
+          ? m.agent + " · " + time
+          : hasIcon
+            ? time
+            : t("Reader", "读者") + " · " + time,
+      ),
       content,
     );
     card.append(message);
     if (!agent) content.append(el("p", m.text, "user-text"));
     else {
       content.append(answerBody(m.html));
-      if (m.detailHtml) {
+      if (m.detailHtml || m.detail) {
         const more = el("details");
-        more.append(el("summary", t("More", "详情")), answerBody(m.detailHtml));
+        more.append(
+          el("summary", t("More", "详情")),
+          m.detailHtml
+            ? answerBody(m.detailHtml)
+            : el("div", m.detail, "user-text"),
+        );
         content.append(more);
       }
       for (const src of m.sources || []) {
@@ -701,7 +716,8 @@ function cardFor(item) {
   );
   remove.title = t("Delete", "删除");
   remove.setAttribute("aria-label", remove.title);
-  remove.append(icon("trash"));
+  if ($("icon-trash")) remove.append(icon("trash"));
+  else remove.textContent = remove.title;
   card.append(remove);
   return card;
 }
