@@ -56,6 +56,28 @@ header {
   background: #fff;
   border-bottom: 1px solid var(--line);
 }
+.session-ended .send-comment {
+  display: none;
+}
+header:has(#connection:not([hidden])) {
+  position: relative;
+  padding-bottom: 23px;
+}
+#connection {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 2px 8px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 19px;
+  color: #695536;
+  background: #faf5e9;
+  pointer-events: none;
+}
+#connection[data-state="ended"] {
+  color: #4b6068;
+  background: #eef2f3;
+}
 #exported,
 #blocked {
   padding: 4px 3vw;
@@ -536,6 +558,16 @@ main.closed {
   header select,
   header summary {
     padding: 7px;
+  }
+  /* Reuse the toolbar padding so showing a notice never shifts a passage. */
+  header:has(#connection:not([hidden])) {
+    padding-block: 4px 24px;
+  }
+  header:has(#connection:not([hidden])) :is(button, select, summary) {
+    padding-block: 3px;
+  }
+  #connection {
+    font-size: 12px;
   }
   .identity {
     min-width: 0;

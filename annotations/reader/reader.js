@@ -2,7 +2,14 @@ const $ = (id) => document.getElementById(id),
   pop = $("pop"),
   margin = $("margin"),
   article = $("article");
-const request = window.readerFetch;
+async function request(path, options) {
+  try {
+    return await window.readerFetch(path, options);
+  } catch (error) {
+    if (error.name !== "AbortError") disconnected();
+    throw error;
+  }
+}
 const params = new URLSearchParams(location.search);
 const rootFile = params.get("file");
 const resultIds = params.getAll("result");
@@ -125,6 +132,11 @@ function button(label, fn, cls) {
   return b;
 }
 function toast(message, undo) {
+  if (
+    connection &&
+    /Failed to fetch|Session ended|aborted|timed out/i.test(message)
+  )
+    return;
   clearTimeout(toastTimer);
   const box = $("toast");
   box.replaceChildren(message);
@@ -144,6 +156,7 @@ async function api(endpoint, payload, passive) {
     payload
       ? {
           method: "POST",
+          signal: AbortSignal.timeout(15000),
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         }
@@ -152,7 +165,13 @@ async function api(endpoint, payload, passive) {
         : {},
   );
   if (!res.ok) throw Error(await res.text());
-  return res.json();
+  try {
+    return await res.json();
+  } catch (error) {
+    // The response can also break after the headers have arrived.
+    disconnected();
+    throw error;
+  }
 }
 async function change(action, fields = {}) {
   const result = await api("/change", {
@@ -160,7 +179,13 @@ async function change(action, fields = {}) {
     digest: data.documentHash,
     ...fields,
   });
-  await load();
+  // A successful write is final even if the subsequent refresh drops.
+  try {
+    await load();
+  } catch (error) {
+    if (!connection) toast(error.message);
+    return result;
+  }
   if (action === "ask" && (narrow.matches || margin.hidden))
     focusNote(result.id);
   if (action === "delete" && !data.items.length && narrow.matches)
@@ -366,23 +391,78 @@ function menu() {
       }),
   );
 }
+// Keep the attempt ID alongside the draft. Only a user action retries a
+// submission. If the server already committed it, the same ID is harmless.
+function draftButton(input, key, label, submit, cls) {
+  const attempt = "annotations.pending:" + key;
+  const save = button(
+    label,
+    async () => {
+      if (!input.value.trim() || connection === "ended") return;
+      let id = sessionStorage.getItem(attempt);
+      if (!id) {
+        id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+          n.toString(16).padStart(2, "0"),
+        ).join("");
+        sessionStorage.setItem(attempt, id);
+      }
+      input.readOnly = true;
+      try {
+        await submit(input.value, id);
+        sessionStorage.removeItem(attempt);
+        sessionStorage.removeItem(key);
+      } catch (error) {
+        if (!connection) {
+          sessionStorage.removeItem(attempt);
+          throw error;
+        }
+        save.textContent = t("Retry save", "重试保存");
+      } finally {
+        input.readOnly = false;
+      }
+    },
+    cls,
+  );
+  save.classList.add("send-comment");
+  if (sessionStorage.getItem(attempt))
+    save.textContent = t("Retry save", "重试保存");
+  input.oninput = () => {
+    sessionStorage.setItem(key, input.value);
+    sessionStorage.removeItem(attempt);
+    save.textContent = label;
+  };
+  return save;
+}
 function compose(action, initial, submit, label = t("Send", "发送")) {
   const s = selection,
     key = JSON.stringify([file, s.start, s.quote, action]);
   const input = el("textarea");
   input.rows = action === "edit" ? 5 : 3;
   input.value = sessionStorage.getItem(key) ?? initial;
-  input.oninput = () => sessionStorage.setItem(key, input.value);
-  const save = button(
-    label,
-    async () => {
-      if (!input.value.trim() && action !== "edit") return;
-      await submit(input.value, s);
-      sessionStorage.removeItem(key);
-      closePop();
-    },
-    "primary",
-  );
+  let save;
+  if (action === "edit") {
+    input.oninput = () => sessionStorage.setItem(key, input.value);
+    save = button(
+      label,
+      async () => {
+        await submit(input.value, s);
+        sessionStorage.removeItem(key);
+        closePop();
+      },
+      "primary",
+    );
+  } else {
+    save = draftButton(
+      input,
+      key,
+      label,
+      async (text, submissionId) => {
+        await submit(text, s, submissionId);
+        if (selection === s) closePop();
+      },
+      "primary",
+    );
+  }
   input.onkeydown = (e) => {
     if (
       action !== "edit" &&
@@ -406,7 +486,9 @@ function compose(action, initial, submit, label = t("Send", "发送")) {
   return input;
 }
 function ask() {
-  compose("ask", "", (text, s) => change("ask", { ...s, text }));
+  compose("ask", "", (text, s, submissionId) =>
+    change("ask", { ...s, text, submissionId }),
+  );
 }
 async function highlight() {
   const s = selection;
@@ -431,7 +513,9 @@ async function highlight() {
       return b;
     }),
     button(t("Add note", "添加笔记"), () =>
-      compose("note", "", (text) => change("note", { id, text })),
+      compose("note", "", (text, _, submissionId) =>
+        change("note", { id, text, submissionId }),
+      ),
     ),
   );
   timer = setTimeout(closePop, 3000);
@@ -465,7 +549,8 @@ function edit() {
                 compose(
                   "ask",
                   t("Please change this to ", "请修改为 ") + text,
-                  (text, s) => change("ask", { ...s, text }),
+                  (text, s, submissionId) =>
+                    change("ask", { ...s, text, submissionId }),
                 ),
               "convert",
             ),
@@ -870,12 +955,21 @@ function cardFor(item) {
   if (status === "answered" || kind === "highlight") {
     const reply = el("textarea");
     reply.placeholder = t("Ask a follow-up…", "继续提问…");
-    reply.value = sessionStorage[file + id] || "";
-    reply.oninput = () => (sessionStorage[file + id] = reply.value);
-    const submit = button(t("Reply", "追问"), async () => {
-      await change("reply", { id, text: reply.value });
+    // A reply may already be visible after reconnecting even if its POST
+    // response never arrived. Do not restore it as a draft on the next turn.
+    const pending = "annotations.pending:" + file + id;
+    const sent = sessionStorage.getItem(pending);
+    if (sent && thread.some((m) => m.submissionId === sent)) {
+      sessionStorage.removeItem(pending);
       sessionStorage.removeItem(file + id);
-    });
+    }
+    reply.value = sessionStorage[file + id] || "";
+    const submit = draftButton(
+      reply,
+      file + id,
+      t("Reply", "追问"),
+      (text, submissionId) => change("reply", { id, text, submissionId }),
+    );
     reply.onkeydown = (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
@@ -1325,41 +1419,117 @@ window.ondrop = async (e) => {
 };
 window.onscroll = place;
 window.onresize = place;
-// Native EventSource cannot attach the private header. The server sends
-// one SSE block per change. A complete block (including the initial ready
-// comment on reconnect) means the latest state should be read once.
-async function networkEvents(refresh, failures = 0) {
+// Keep the last rendered document mounted until a new link is opened.
+const line = el("div");
+line.id = "connection";
+line.hidden = true;
+line.setAttribute("role", "status");
+document.querySelector("header").append(line);
+let connection = "",
+  stream,
+  retryTimer,
+  failures = 0;
+function connectionState(state) {
+  if (connection === state || connection === "ended") return;
+  connection = state;
+  line.dataset.state = state;
+  line.hidden = !state;
+  line.textContent =
+    state === "ended"
+      ? t(
+          "Session ended. Ask your agent for a new link.",
+          "阅读已结束，请让智能体发送新链接。",
+        )
+      : state
+        ? t(
+            "Connection lost. Can’t save comments right now.",
+            "连接已断开，暂时无法保存批注。",
+          )
+        : "";
+  if (state === "ended") {
+    clearTimeout(retryTimer);
+    stream?.abort();
+    document.body.classList.add("session-ended");
+  }
+  place();
+}
+window.addEventListener("reader-ended", () => connectionState("ended"));
+function disconnected() {
+  if (retryTimer || connection === "ended") return;
+  connectionState("offline");
+  stream?.abort();
+  retryTimer = setTimeout(
+    connect,
+    Math.min(30000, 2000 * 2 ** Math.min(4, failures++)),
+  );
+}
+// One authenticated stream at a time. Only a shutdown event or an expired
+// key ends a session. A transport error alone says nothing about the link.
+async function connect() {
+  if (connection === "ended") return;
+  clearTimeout(retryTimer);
+  retryTimer = null;
+  stream?.abort();
+  stream = new AbortController();
+  const { signal } = stream;
+  let watchdog;
+  const deadline = (ms) => {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => {
+      if (!signal.aborted) disconnected();
+    }, ms);
+  };
   try {
-    const response = await request("/events" + query);
-    if (response.status === 204 || response.status === 403) return;
+    deadline(12000);
+    const response = await request("/events" + query, {
+      signal,
+      headers: { "X-Annotations-Passive": "1" },
+    });
+    if (signal.aborted) return;
+    if (response.status === 204) {
+      connectionState("");
+      return;
+    }
     if (!response.ok) throw Error("Reader stream unavailable");
-    failures = 0;
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let pending = "";
-    while (true) {
+    while (!signal.aborted) {
       const { done, value } = await reader.read();
+      if (signal.aborted) return;
       if (done) break;
       pending += decoder.decode(value, { stream: true });
       const end = pending.lastIndexOf("\n\n");
-      if (end >= 0) {
-        pending = pending.slice(end + 2);
-        refresh();
+      if (end < 0) continue;
+      const blocks = pending.slice(0, end);
+      pending = pending.slice(end + 2);
+      if (/^event: ended$/m.test(blocks)) {
+        window.readerEnded();
+        return;
       }
+      // Earlier Readers only write to a stream when the file changes.
+      if (response.headers.has("X-Annotations-Heartbeat")) deadline(35000);
+      else clearTimeout(watchdog);
+      if (!/^: ready|^event:/m.test(blocks)) continue;
+      await load(true);
+      if (signal.aborted) return;
+      failures = 0;
+      connectionState("");
     }
-  } catch {
-    // Allow transient disconnects and laptop wake-ups before ending the tab.
-    if (++failures >= 6 && window.readerEnded) return window.readerEnded();
+  } catch (error) {
+    if (signal.aborted) return;
+  } finally {
+    clearTimeout(watchdog);
   }
-  if (document.getElementById("paper"))
-    setTimeout(() => networkEvents(refresh, failures), 2000);
+  disconnected();
 }
 if (file && !restoring) {
   // Only signs of actual reading extend the session. An idle tab and
   // background updates caused by a wait must still expire.
   let lastActivity = -Infinity;
   function activity() {
-    if (!data.activityInterval || document.hidden || !$("paper")) return;
+    if (connection || !data.activityInterval || document.hidden || !$("paper"))
+      return;
     const now = performance.now();
     if (now - lastActivity < data.activityInterval) return;
     lastActivity = now;
@@ -1377,18 +1547,21 @@ if (file && !restoring) {
     "focus",
   ])
     window.addEventListener(event, activity, { capture: true, passive: true });
+  window.addEventListener("offline", disconnected);
+  window.addEventListener("online", connect);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) connect();
+  });
   window.addEventListener("pageshow", (e) => {
     if (e.persisted) {
       restoreNote = new URLSearchParams(location.search).get("focus");
-      refresh();
+      connect();
     }
   });
-  const refresh = (passive = false) =>
-    load(passive).catch((e) => {
-      if ($("toast")) toast(e.message);
-    });
-  networkEvents(() => refresh(true));
-  refresh();
+  connect();
+  load().catch((e) => {
+    if (!connection) toast(e.message);
+  });
   const watchTimer = setInterval(() => {
     if ($("margin")) watch();
     else clearInterval(watchTimer);

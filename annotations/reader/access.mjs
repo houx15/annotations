@@ -84,8 +84,12 @@ export function guard(
     clear();
     control?.close();
     if (server.listening) server.close();
-    // Includes long-running event streams, even on early Node 18 releases.
-    for (const socket of sockets) socket.destroy();
+    // Flush the final event on open streams before closing their sockets.
+    // Bound the drain time even for a client that stopped reading.
+    for (const socket of sockets) {
+      socket.setTimeout(1000, () => socket.destroy());
+      socket.destroySoon();
+    }
   }
   server.on("connection", (socket) => {
     sockets.add(socket);
@@ -132,7 +136,10 @@ export function guard(
       return deny();
     }
     // Background refreshes caused by wait heartbeats are not user activity.
-    if (url !== "/state" || req.headers["x-annotations-passive"] !== "1")
+    if (
+      !["/state", "/events"].includes(url) ||
+      req.headers["x-annotations-passive"] !== "1"
+    )
       reset();
     return true;
   };

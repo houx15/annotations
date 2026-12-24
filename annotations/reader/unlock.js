@@ -50,13 +50,20 @@
       if (current !== attempt) return;
       sessionStorage.setItem(storage, key);
       if (retry) return location.reload();
+      // Only an opening failure gets the full-page message. A loaded
+      // document stays readable after an explicit shutdown or revocation.
+      let revoked = false;
       window.readerEnded = () => {
-        if (current === attempt) ended(false);
+        if (current !== attempt || revoked) return;
+        revoked = true;
+        sessionStorage.removeItem(storage);
+        window.dispatchEvent(new Event("reader-ended"));
       };
       window.readerFetch = async (path, options) => {
+        if (revoked) throw Error("Session ended");
         const res = await request(key, path, options);
         if (res.status === 403 && res.headers.has("X-Annotations-Expired")) {
-          if (current === attempt) ended(false);
+          if (current === attempt) window.readerEnded();
           throw Error("Session ended");
         }
         return res;

@@ -167,9 +167,9 @@ test("Reading and drafting extend idle life, a disconnected Reader preserves the
     expect(activity.length).toBeGreaterThan(2);
     expect(activity.length).toBeLessThan(20);
     await expect.poll(() => server.listening).toBe(false);
-    await expect(page.locator("#ended")).toContainText("Session ended", {
-      timeout: 18000,
-    });
+    await expect(page.locator("#connection")).toContainText("Session ended");
+    await expect(page.locator("article h1")).toHaveText("Weekend report");
+    await expect(draft).toHaveValue(text);
     await start();
     await select();
     await expect(draft).toHaveValue(text);

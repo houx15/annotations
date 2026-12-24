@@ -122,6 +122,15 @@ We suggest adding a second help desk on Saturdays. Six volunteers can cover 42 h
   return { file, mark };
 }
 
+// Age the displayed mark, then let the one-second status tick run. Advancing
+// every timer by five minutes would simulate a silent network outage too,
+// even though the real Reader continues to send stream keepalives.
+async function ageMark(page, ms) {
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.setSystemTime(new Date(now + ms));
+  await page.clock.fastForward(1100);
+}
+
 for (const zh of [false, true])
   for (const width of [390, 1440]) {
     test(`Live answers ${zh ? "zh" : "en"} at ${width}`, async ({ page }) => {
@@ -225,9 +234,9 @@ for (const zh of [false, true])
       await expect(page.locator(".copy-agent")).toHaveCount(0);
       await shot("writing");
       if (width === 390) await shot("queued", "Q3");
-      await page.clock.fastForward(270000);
+      await ageMark(page, 270000);
       await expect(status).toContainText(zh ? "正在回答" : "is writing");
-      await page.clock.fastForward(33000);
+      await ageMark(page, 33000);
       await expect(queue).toContainText(
         zh ? "这次回答比平时慢" : "Taking longer than usual",
       );
@@ -270,14 +279,14 @@ test("A killed watcher and an abandoned answer expire without another event", as
   const stopped = wait.catch((e) => e.signal);
   wait.child.kill("SIGKILL");
   expect(await stopped).toBe("SIGKILL");
-  await page.clock.fastForward(27000);
+  await ageMark(page, 27000);
   await expect(copy).toBeVisible();
   await transaction(file, (d) => {
     d.watch.heartbeat = new Date(Date.now() - 30000).toISOString();
   });
   await cli("wait", file, "--follow", "--agent", "Codex", "--timeout", "6");
   await expect(watch).toHaveText("Codex is writing");
-  await page.clock.fastForward(302000);
+  await ageMark(page, 302000);
   await expect(copy).toBeVisible();
   await copy.click();
   expect(await page.evaluate(() => window.copied)).toContain(

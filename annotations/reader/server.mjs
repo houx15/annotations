@@ -123,12 +123,17 @@ function folder(root) {
   scan(root, 0);
   return { files: files.sort((a, b) => b.mtime - a.mtime), limited };
 }
-function events(file, res, verify, root) {
+function events(file, res, verify, root, streams) {
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
+    "X-Annotations-Heartbeat": "1",
     "Cache-Control": "no-cache",
   });
   res.write(": ready\n\n");
+  streams.add(res);
+  // A silent network loss may leave a half-open response after device sleep.
+  // Comments carry no state and never cause an activity or refresh request.
+  const pulse = setInterval(() => res.write(": alive\n\n"), 15000);
   const timers = {};
   function notify(target, name) {
     const event =
@@ -152,6 +157,8 @@ function events(file, res, verify, root) {
   // A linked result sees waits on the original and writes on the result.
   const watchers = [];
   res.on("close", () => {
+    streams.delete(res);
+    clearInterval(pulse);
     for (const watcher of watchers) watcher.close();
     Object.values(timers).forEach(clearTimeout);
   });
@@ -219,7 +226,8 @@ export function serve(
   verifyInterface(address);
   const { host, origin } = address;
   const assets = assetRoots();
-  const files = new Set(),
+  const streams = new Set(),
+    files = new Set(),
     dirs = new Set();
   function add(input) {
     const file = fs.realpathSync(input);
@@ -230,6 +238,7 @@ export function serve(
     }
   }
   function clear() {
+    for (const stream of streams) stream.end("event: ended\ndata: closed\n\n");
     files.clear();
     dirs.clear();
     assets.clear();
@@ -296,7 +305,7 @@ export function serve(
       };
       verify();
       typeOf(file);
-      if (url === "/events") return events(file, res, verify, root);
+      if (url === "/events") return events(file, res, verify, root, streams);
       if (url === "/doc" && typeOf(file) === "html") {
         const source = fs.readFileSync(file, "utf8");
         // The sandbox receives the report and embedded assets, never the key.
@@ -379,11 +388,30 @@ export function serve(
                 )
               )
                 return tasks.decide(file, data, payload, afterSave);
+              // A POST may have committed before its response was lost. Check
+              // inside the same lock as the append and never reissue a receipt.
+              const submission = ["ask", "reply", "note"].includes(
+                payload.action,
+              )
+                ? payload.submissionId
+                : undefined;
+              if (submission !== undefined) {
+                if (
+                  typeof submission !== "string" ||
+                  !/^[a-f0-9]{32}$/.test(submission)
+                )
+                  throw Error("Invalid submission ID");
+                const previous = data.items.find((item) =>
+                  item.thread.some((m) => m.submissionId === submission),
+                );
+                if (previous) return { id: previous.id };
+              }
               const result = ["edit", "accept", "reject", "revert"].includes(
                 payload.action,
               )
                 ? edit(file, data, source, doc, payload)
                 : change(data, doc, payload);
+              if (submission) result.thread.at(-1).submissionId = submission;
               if (["ask", "reply"].includes(payload.action))
                 tasks.mark(
                   file,
