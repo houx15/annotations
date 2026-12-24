@@ -3,7 +3,7 @@ import { transfer } from "../lib/export.mjs";
 import { edit } from "../lib/edit.mjs";
 import { guard } from "./access.mjs";
 import { taskBoard } from "./tasks.mjs";
-import { resolveResults } from "./results.mjs";
+import { documents, resolveResults } from "./results.mjs";
 import { register } from "./control.mjs";
 import {
   allowedRequest,
@@ -24,6 +24,7 @@ import {
   change,
   typeOf,
   side,
+  hasLiveWaiter,
 } from "../lib/sidecar.mjs";
 import { render } from "../lib/anchor.mjs";
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -62,8 +63,8 @@ export async function open(
   if (key === null) throw Error("Reader unavailable on " + origin);
   console.error(
     commentsOnly
-      ? `Comments only on ${origin}. Only documents opened on this port and their linked results are visible. / 仅批注，只能查看在此端口打开的文档及其关联成果。`
-      : `Private link for ${origin}: holders can read, edit, request work and approve costs for all documents opened here. Idle limit 2h, 24h with waiting or running tasks. Task commands reset it. / 持链接者可读写此处所有文档、派活和同意费用，闲置两小时后关闭，任务待确认、等待接手或进行中为 24 小时。任务命令重置计时。`,
+      ? `Comments only on ${origin}. Only this opened path and its linked results are visible. / 仅批注，只能查看所打开的文档或目录及其关联成果。`
+      : `Private link for ${origin}: holders can read, edit, request work and approve costs for this opened path. Stays open while wait runs; idle limit 2h, 24h with pending tasks. / 持链接者可读写所打开的文档或目录、派活和同意费用。等待批注时保持开启，闲置两小时后关闭，任务待处理时为 24 小时。`,
   );
   const url =
     origin +
@@ -228,17 +229,77 @@ export function serve(
   const assets = assetRoots();
   const streams = new Set(),
     files = new Set(),
-    dirs = new Set();
+    dirs = new Set(),
+    dirWatchers = new Map();
+  function watchDir(dir) {
+    if (dirWatchers.has(dir)) return;
+    try {
+      const watcher = fs.watch(dir, (_, name) => {
+        if (!name || name.endsWith(".annotations.json"))
+          authorize?.checkWaiters?.();
+      });
+      watcher.on("error", () => {
+        dirWatchers.delete(dir);
+        watcher.close();
+      });
+      watcher.unref?.();
+      dirWatchers.set(dir, watcher);
+    } catch {
+      /* Fallback polling still checks sidecars. */
+    }
+  }
+  function fileHasWaiter(root) {
+    if (!fs.existsSync(side(root))) return false;
+    try {
+      for (const { data } of documents(root))
+        if (hasLiveWaiter(data.watch)) return true;
+    } catch {
+      /* Ignore unreadable or removed files while checking idle status. */
+    }
+    return false;
+  }
+  function dirHasWaiter(root, depth = 0) {
+    if (depth > 12) return false;
+    let entries;
+    try {
+      entries = fs.readdirSync(root, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+      const target = path.join(root, entry.name);
+      if (entry.isDirectory()) {
+        if (dirHasWaiter(target, depth + 1)) return true;
+      } else if (entry.isFile() && entry.name.endsWith(".annotations.json")) {
+        const docFile = target.slice(0, -".annotations.json".length);
+        if (/\.(md|html?)$/i.test(docFile) && fileHasWaiter(docFile))
+          return true;
+      }
+    }
+    return false;
+  }
+  function waiting() {
+    for (const file of files) if (fileHasWaiter(file)) return true;
+    for (const dir of dirs) if (dirHasWaiter(dir)) return true;
+    return false;
+  }
   function add(input) {
     const file = fs.realpathSync(input);
-    if (fs.statSync(file).isDirectory()) dirs.add(file);
-    else {
+    if (fs.statSync(file).isDirectory()) {
+      dirs.add(file);
+      watchDir(file);
+    } else {
       typeOf(file);
       files.add(file);
+      watchDir(path.dirname(file));
     }
+    return file;
   }
   function clear() {
     for (const stream of streams) stream.end("event: ended\ndata: closed\n\n");
+    for (const watcher of dirWatchers.values()) watcher.close();
+    dirWatchers.clear();
     files.clear();
     dirs.clear();
     assets.clear();
@@ -262,31 +323,35 @@ export function serve(
       if (!allowedRequest(address, req.headers, asset)) return deny();
       if (!(await authorize(req, res, url, send, deny))) return;
       if (url === "/activity") return send("", "text/plain", 204);
-      if (asset) return assets.serve(url, res, send, deny);
+      if (asset)
+        return assets.serve(url, res, send, deny, (owners) =>
+          authorize.allows(req, owners),
+        );
       if (url === "/client") return send(clientBundle(), "application/json");
       if (url === "/open") return deny();
       const input = searchParams.get("file");
       if (!input || !fs.existsSync(input)) return deny();
       let file = fs.realpathSync(input);
-      if (!dirs.has(file)) {
+      const owners = [];
+      if (dirs.has(file)) owners.push(file);
+      else {
         if (!/\.(md|html?)$/i.test(file) || !fs.statSync(file).isFile())
           return deny();
-        if (
-          !files.has(file) &&
-          ![...dirs].some((dir) => {
-            const parts = path.relative(dir, file).split(path.sep);
-            return (
-              parts.length <= 13 &&
-              parts.every(
-                (part) =>
-                  part && !part.startsWith(".") && part !== "node_modules",
-              ) &&
-              path.resolve(input) === file
-            );
-          })
-        )
-          return deny();
+        if (files.has(file)) owners.push(file);
+        for (const dir of dirs) {
+          const parts = path.relative(dir, file).split(path.sep);
+          if (
+            parts.length <= 13 &&
+            parts.every(
+              (part) =>
+                part && !part.startsWith(".") && part !== "node_modules",
+            ) &&
+            path.resolve(input) === file
+          )
+            owners.push(dir);
+        }
       }
+      if (!owners.length || !authorize.allows(req, owners)) return deny();
       if (dirs.has(file) && url === "/events")
         return send("", "text/event-stream", 204);
       if (dirs.has(file) && url === "/state") return json(folder(file));
@@ -344,7 +409,7 @@ export function serve(
                 ? {}
                 : {
                     source,
-                    assetRoot: assets.base(file, doc().html),
+                    assetRoot: assets.base(file, doc().html, owners),
                     plain: doc().plain,
                     tags:
                       data.documentType === "html"
@@ -446,6 +511,7 @@ export function serve(
     task: tasks.command,
     pending: tasks.pending,
     poll: tasks.poll,
+    waiting,
   });
   return server.listen(port, host);
 }

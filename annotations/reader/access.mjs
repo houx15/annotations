@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { tailnetIP } from "./address.mjs";
 import { listenControl } from "./control.mjs";
+import { documentKey, revokeKeys } from "./keys.mjs";
 
 const read = (name) => fs.readFileSync(new URL(name, import.meta.url), "utf8");
 const unlock = read("unlock.js");
@@ -50,6 +51,12 @@ function bootstrap(req, res, send, origin) {
   );
 }
 
+const matchesToken = (value, token) =>
+  typeof value === "string" &&
+  typeof token === "string" &&
+  Buffer.byteLength(value) === token.length &&
+  timingSafeEqual(Buffer.from(value), Buffer.from(token));
+
 export function guard(
   server,
   address,
@@ -59,28 +66,53 @@ export function guard(
   idleMs = 2 * 60 * 60 * 1000,
   options = {},
 ) {
-  const token = randomBytes(32).toString("base64url");
-  const matches = (value) =>
-    typeof value === "string" &&
-    Buffer.byteLength(value) === token.length &&
-    timingSafeEqual(Buffer.from(value), Buffer.from(token));
+  const active = new Map();
+  const matchesAny = (value) => {
+    let ok = false;
+    for (const token of active.values())
+      if (matchesToken(value, token)) ok = true;
+    return ok;
+  };
   let timer,
+    waitTimer,
     control,
+    waiting = false,
     stopped = false;
   const sockets = new Set();
-  function reset() {
+  function scheduleIdle() {
     clearTimeout(timer);
+    if (stopped || waiting) return;
     timer = setTimeout(() => {
+      if (syncWaiters()) return;
       const limit = options.taskIdleMs ?? 24 * 60 * 60 * 1000;
       if (options.pending?.() && limit > idleMs)
-        timer = setTimeout(stop, limit - idleMs);
+        timer = setTimeout(() => {
+          if (!syncWaiters()) stop();
+        }, limit - idleMs);
       else stop();
     }, idleMs);
+  }
+  function syncWaiters() {
+    if (stopped || !options.waiting) return false;
+    const live = Boolean(options.waiting());
+    if (live) {
+      waiting = true;
+      clearTimeout(timer);
+    } else if (waiting) {
+      waiting = false;
+      scheduleIdle();
+    }
+    return live;
+  }
+  function reset() {
+    if (!syncWaiters()) scheduleIdle();
   }
   function stop() {
     if (stopped) return;
     stopped = true;
     clearTimeout(timer);
+    clearInterval(waitTimer);
+    active.clear();
     clear();
     control?.close();
     if (server.listening) server.close();
@@ -94,13 +126,24 @@ export function guard(
   server.on("connection", (socket) => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
+    control?.ensure?.();
   });
   server.once("close", stop);
   server.once("listening", () => {
     control = listenControl(
       address,
-      (file) => {
-        register(file);
+      async (file) => {
+        const registered = register(file);
+        const target = typeof registered === "string" ? registered : file;
+        let token = active.get(target);
+        if (!token) {
+          token = await documentKey(
+            address,
+            Boolean(options.commentsOnly),
+            target,
+          );
+          active.set(target, token);
+        }
         reset();
         return token;
       },
@@ -108,6 +151,8 @@ export function guard(
       body,
       {
         ...options,
+        follow: syncWaiters,
+        revoke: () => revokeKeys(address.host, address.port),
         task:
           options.task &&
           (async (payload) => {
@@ -117,14 +162,21 @@ export function guard(
           }),
       },
     );
+    if (options.waiting) {
+      waitTimer = setInterval(
+        syncWaiters,
+        Math.min(1000, Math.max(50, Math.floor(idleMs / 5))),
+      );
+      waitTimer.unref();
+    }
     reset();
   });
-  return async function authorize(req, res, url, send, deny) {
+  async function authorize(req, res, url, send, deny) {
     if (stopped || (address.tailnet && !tailnetIP(req.socket.remoteAddress)))
       return deny();
     if (url === "/unlock" && req.method === "GET")
       return bootstrap(req, res, send, address.origin);
-    if (!matches(req.headers["x-annotations-key"])) {
+    if (!matchesAny(req.headers["x-annotations-key"])) {
       res.setHeader("X-Annotations-Expired", "1");
       if (url === "/" && req.method === "GET")
         return send(
@@ -142,5 +194,14 @@ export function guard(
     )
       reset();
     return true;
+  }
+  authorize.allows = (req, targets) => {
+    const value = req.headers["x-annotations-key"];
+    let ok = false;
+    for (const target of targets)
+      if (matchesToken(value, active.get(target))) ok = true;
+    return ok;
   };
+  authorize.checkWaiters = syncWaiters;
+  return authorize;
 }

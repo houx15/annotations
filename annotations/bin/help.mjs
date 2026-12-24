@@ -11,7 +11,7 @@ export const commands = {
                     (default ANNOTATIONS_HOST or 127.0.0.1).
 --remote            Allow external HTTPS assets, including scripts, for this link.
 --allow-unsafe-host Permit other specific interfaces. HTTP may expose data and keys.
-Keep every link private. One link covers this listener, including work and approvals by default.`,
+Keep every link private. Each link covers its opened file or folder, including work and approvals by default.`,
   ],
   close: [
     "[--host IP] [--port N]",

@@ -441,3 +441,541 @@ test(
     assert.equal(calls, 3);
   },
 );
+
+async function freePort() {
+  const probe = http.createServer().listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const chosen = probe.address().port;
+  await new Promise((resolve) => probe.close(resolve));
+  return chosen;
+}
+
+async function isolatedEnv(t) {
+  const dir = temp(t);
+  const runtimeDir = fs.mkdtempSync("/tmp/ann-rt-");
+  fs.chmodSync(runtimeDir, 0o700);
+  const testPort = await freePort();
+  const prevHome = process.env.HOME;
+  const prevState = process.env.ANNOTATIONS_STATE_DIR;
+  const prevRuntime = process.env.ANNOTATIONS_RUNTIME_DIR;
+  process.env.HOME = dir;
+  process.env.ANNOTATIONS_STATE_DIR = dir + "/.local/share/annotations";
+  process.env.ANNOTATIONS_RUNTIME_DIR = runtimeDir;
+  t.after(() => {
+    process.env.HOME = prevHome;
+    if (prevState === undefined) delete process.env.ANNOTATIONS_STATE_DIR;
+    else process.env.ANNOTATIONS_STATE_DIR = prevState;
+    if (prevRuntime === undefined) delete process.env.ANNOTATIONS_RUNTIME_DIR;
+    else process.env.ANNOTATIONS_RUNTIME_DIR = prevRuntime;
+    fs.rmSync(runtimeDir, { recursive: true, force: true });
+    fs.rmSync(
+      "/tmp/annotations-" +
+        process.getuid() +
+        "/" +
+        testPort +
+        "-127.0.0.1.sock",
+      { force: true },
+    );
+  });
+  const runCli = (...args) =>
+    promisify(execFile)(
+      process.execPath,
+      ["annotations/bin/annotations.mjs", ...args],
+      {
+        env: {
+          ...process.env,
+          ANNOTATIONS_HOST: "",
+          HOME: dir,
+          ANNOTATIONS_STATE_DIR: dir + "/.local/share/annotations",
+          ANNOTATIONS_RUNTIME_DIR: runtimeDir,
+        },
+        timeout: 20000,
+      },
+    );
+  return { dir, runtimeDir, testPort, runCli };
+}
+
+test(
+  "one-second idle limit closes without a waiter and counts from when the last waiter leaves",
+  { timeout: 10000 },
+  async (t) => {
+    const { dir, testPort, runCli } = await isolatedEnv(t);
+    const file = dir + "/report.md";
+    fs.writeFileSync(file, "# Report\n\nVisits rose by 25%.");
+
+    // Without a waiter: closes after ~1 second.
+    const first = serve(testPort, "127.0.0.1", false, false, 1000);
+    t.after(() => {
+      first.close();
+      first.closeAllConnections?.();
+    });
+    await once(first, "listening");
+    await runCli(
+      "open",
+      file,
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(testPort),
+      "--no-browser",
+    );
+    const t0 = Date.now();
+    await once(first, "close");
+    const elapsedWithoutWaiter = Date.now() - t0;
+    assert.ok(elapsedWithoutWaiter >= 850 && elapsedWithoutWaiter < 1900);
+
+    // With a live waiter: stays open past 1s, and counts 1s from when the waiter exits.
+    const second = serve(testPort, "127.0.0.1", false, false, 1000);
+    t.after(() => {
+      second.close();
+      second.closeAllConnections?.();
+    });
+    await once(second, "listening");
+    const { stdout } = await runCli(
+      "open",
+      file,
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(testPort),
+      "--no-browser",
+    );
+    const url = new URL(stdout.trim());
+    const key = new URLSearchParams(url.hash.slice(1)).get("k");
+    const waiter = runCli(
+      "wait",
+      file,
+      "--follow",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(testPort),
+      "--timeout",
+      "1.6",
+    );
+    try {
+      await new Promise((r) => setTimeout(r, 1350));
+      assert.equal(second.listening, true);
+      assert.equal(
+        (
+          await fetch(url.origin + "/state" + url.search, {
+            headers: { "x-annotations-key": key, "x-annotations-passive": "1" },
+          })
+        ).status,
+        200,
+      );
+      const waitOut = JSON.parse((await waiter).stdout);
+      assert.deepEqual(waitOut, { timeout: true });
+      const waiterGoneAt = Date.now();
+      await new Promise((r) => setTimeout(r, 450));
+      assert.equal(second.listening, true);
+      await once(second, "close");
+      const afterWaiter = Date.now() - waiterGoneAt;
+      assert.ok(afterWaiter >= 850 && afterWaiter < 2200);
+    } finally {
+      waiter.child?.kill();
+      await waiter.catch(() => {});
+    }
+  },
+);
+
+test(
+  "reopening the same document on the same host and port reuses its link while isolating other documents",
+  { timeout: 10000 },
+  async (t) => {
+    const { dir, testPort, runCli } = await isolatedEnv(t);
+    const file = dir + "/report.md";
+    const other = dir + "/other.md";
+    fs.writeFileSync(file, "# Report\n\nFirst document.");
+    fs.writeFileSync(other, "# Other\n\nSecond document.");
+
+    const first = serve(testPort, "127.0.0.1", false, false, 450);
+    t.after(() => {
+      first.close();
+      first.closeAllConnections?.();
+    });
+    await once(first, "listening");
+    const firstOpen = await runCli(
+      "open",
+      file,
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(testPort),
+      "--no-browser",
+    );
+    const otherOpen = await runCli(
+      "open",
+      other,
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(testPort),
+      "--no-browser",
+    );
+    const oldUrl = new URL(firstOpen.stdout.trim());
+    const otherUrl = new URL(otherOpen.stdout.trim());
+    const oldKey = new URLSearchParams(oldUrl.hash.slice(1)).get("k");
+    const otherKey = new URLSearchParams(otherUrl.hash.slice(1)).get("k");
+    assert.ok(oldKey && otherKey && oldKey !== otherKey);
+    assert.ok(!firstOpen.stderr.includes(oldKey));
+    assert.equal(
+      (
+        await fetch(oldUrl.origin + "/state" + oldUrl.search, {
+          headers: { "x-annotations-key": oldKey },
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await fetch(otherUrl.origin + "/state" + otherUrl.search, {
+          headers: { "x-annotations-key": oldKey },
+        })
+      ).status,
+      403,
+    );
+
+    await once(first, "close");
+
+    const second = serve(testPort, "127.0.0.1", false, false, 5000);
+    t.after(() => {
+      second.close();
+      second.closeAllConnections?.();
+    });
+    await once(second, "listening");
+    const reopened = await runCli(
+      "open",
+      file,
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(testPort),
+      "--no-browser",
+    );
+    assert.equal(reopened.stdout.trim(), oldUrl.href);
+    const stateRes = await fetch(oldUrl.origin + "/state" + oldUrl.search, {
+      headers: { "x-annotations-key": oldKey },
+    });
+    assert.equal(stateRes.status, 200);
+    const state = await stateRes.json();
+    const askRes = await fetch(oldUrl.origin + "/change" + oldUrl.search, {
+      method: "POST",
+      headers: {
+        origin: oldUrl.origin,
+        "content-type": "application/json",
+        "x-annotations-key": oldKey,
+      },
+      body: JSON.stringify({
+        action: "ask",
+        start: 0,
+        end: 6,
+        digest: state.documentHash,
+        text: "Still works?",
+      }),
+    });
+    assert.equal(askRes.status, 200);
+    assert.equal(
+      fs.readFileSync(file + ".annotations.json", "utf8").includes(oldKey),
+      false,
+    );
+    const keyStore = dir + "/.local/share/annotations/reader-keys";
+    const keyStat = fs.lstatSync(keyStore);
+    assert.equal(keyStat.mode & 0o077, 0);
+    assert.equal(fs.readFileSync(keyStore, "utf8").includes(file), false);
+
+    // Unsafe non-tailnet, non-loopback addresses never persist keys to disk.
+    const { documentKey } = await import("../../annotations/reader/keys.mjs");
+    const unsafeAddr = readerAddress("192.0.2.10", testPort, true);
+    const u1 = await documentKey(unsafeAddr, false, file);
+    const u2 = await documentKey(unsafeAddr, false, file);
+    assert.notEqual(u1, u2);
+    assert.equal(fs.readFileSync(keyStore, "utf8").includes(u1), false);
+
+    // World/group-readable key store is refused without leaking keys.
+    fs.chmodSync(keyStore, 0o644);
+    await assert.rejects(
+      documentKey(readerAddress("127.0.0.1", testPort), false, file),
+      (err) => /0600/.test(err.message) && !err.message.includes(oldKey),
+    );
+    fs.chmodSync(keyStore, 0o600);
+
+    await runCli("close", "--host", "127.0.0.1", "--port", String(testPort));
+    assert.equal(fs.existsSync(keyStore), false);
+  },
+);
+
+test(
+  "close revokes a saved document link permanently, both while running and after idle shutdown",
+  { timeout: 10000 },
+  async (t) => {
+    const { dir, testPort, runCli } = await isolatedEnv(t);
+    const file = dir + "/report.md";
+    fs.writeFileSync(file, "# Report\n\nRevocation check.");
+    const openDoc = async () => {
+      const { stdout } = await runCli(
+        "open",
+        file,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(testPort),
+        "--no-browser",
+      );
+      const u = new URL(stdout.trim());
+      return {
+        url: u,
+        key: new URLSearchParams(u.hash.slice(1)).get("k"),
+      };
+    };
+
+    const s1 = serve(testPort, "127.0.0.1", false, false, 400);
+    t.after(() => s1.close());
+    await once(s1, "listening");
+    const first = await openDoc();
+    await once(s1, "close");
+
+    // Reopen after idle shutdown: first key still works.
+    const s2 = serve(testPort, "127.0.0.1", false, false, 5000);
+    t.after(() => s2.close());
+    await once(s2, "listening");
+    const reopened = await openDoc();
+    assert.equal(reopened.key, first.key);
+    assert.equal(
+      (
+        await fetch(first.url.origin + "/state" + first.url.search, {
+          headers: { "x-annotations-key": first.key },
+        })
+      ).status,
+      200,
+    );
+
+    // Close while running: revokes first.key permanently.
+    const closedRunning = once(s2, "close");
+    await runCli("close", "--host", "127.0.0.1", "--port", String(testPort));
+    await closedRunning;
+
+    const s3 = serve(testPort, "127.0.0.1", false, false, 400);
+    t.after(() => s3.close());
+    await once(s3, "listening");
+    const second = await openDoc();
+    assert.notEqual(second.key, first.key);
+    assert.equal(
+      (
+        await fetch(first.url.origin + "/state" + first.url.search, {
+          headers: { "x-annotations-key": first.key },
+        })
+      ).status,
+      403,
+    );
+
+    // Let s3 close for idle, then run close while stopped: revokes second.key permanently.
+    await once(s3, "close");
+    await runCli("close", "--host", "127.0.0.1", "--port", String(testPort));
+
+    const s4 = serve(testPort, "127.0.0.1", false, false, 5000);
+    t.after(() => s4.close());
+    await once(s4, "listening");
+    const third = await openDoc();
+    assert.notEqual(third.key, second.key);
+    assert.equal(
+      (
+        await fetch(second.url.origin + "/state" + second.url.search, {
+          headers: { "x-annotations-key": second.key },
+        })
+      ).status,
+      403,
+    );
+    await runCli("close", "--host", "127.0.0.1", "--port", String(testPort));
+  },
+);
+
+test(
+  "comments-only links stay comments-only on reopen and are refused by a full listener",
+  { timeout: 10000 },
+  async (t) => {
+    const { dir, testPort, runCli } = await isolatedEnv(t);
+    const file = dir + "/report.md";
+    fs.writeFileSync(file, "# Shared\n\nGuest commentary only.");
+
+    const s1 = serve(testPort, "127.0.0.1", false, true, 400);
+    t.after(() => s1.close());
+    await once(s1, "listening");
+    const { stdout: out1 } = await runCli(
+      "open",
+      file,
+      "--comments-only",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(testPort),
+      "--no-browser",
+    );
+    const guestUrl = new URL(out1.trim());
+    const guestKey = new URLSearchParams(guestUrl.hash.slice(1)).get("k");
+    await once(s1, "close");
+
+    // Reopen in comments-only mode: guestKey still works and stays comments-only.
+    const s2 = serve(testPort, "127.0.0.1", false, true, 450);
+    t.after(() => s2.close());
+    await once(s2, "listening");
+    const { stdout: out2 } = await runCli(
+      "open",
+      file,
+      "--comments-only",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(testPort),
+      "--no-browser",
+    );
+    assert.equal(out2.trim(), guestUrl.href);
+    const stateRes = await fetch(guestUrl.origin + "/state" + guestUrl.search, {
+      headers: { "x-annotations-key": guestKey },
+    });
+    assert.equal(stateRes.status, 200);
+    const state = await stateRes.json();
+    assert.equal(state.commentsOnly, true);
+    assert.equal(
+      (
+        await fetch(guestUrl.origin + "/change" + guestUrl.search, {
+          method: "POST",
+          headers: {
+            origin: guestUrl.origin,
+            "content-type": "application/json",
+            "x-annotations-key": guestKey,
+          },
+          body: JSON.stringify({ action: "export" }),
+        })
+      ).status,
+      403,
+    );
+    await once(s2, "close");
+
+    // Reopen the same file on the same host and port in full mode (without close):
+    // guestKey must NOT authenticate on the full listener.
+    const s3 = serve(testPort, "127.0.0.1", false, false, 5000);
+    t.after(() => s3.close());
+    await once(s3, "listening");
+    const { stdout: out3 } = await runCli(
+      "open",
+      file,
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(testPort),
+      "--no-browser",
+    );
+    const fullKey = new URLSearchParams(new URL(out3.trim()).hash.slice(1)).get(
+      "k",
+    );
+    assert.notEqual(fullKey, guestKey);
+    assert.equal(
+      (
+        await fetch(guestUrl.origin + "/state" + guestUrl.search, {
+          headers: { "x-annotations-key": guestKey },
+        })
+      ).status,
+      403,
+    );
+    await runCli("close", "--host", "127.0.0.1", "--port", String(testPort));
+  },
+);
+
+test(
+  "emptying the temporary socket folder mid-run preserves follow waiting, answering and close",
+  { timeout: 22000 },
+  async (t) => {
+    const { dir, runtimeDir, testPort, runCli } = await isolatedEnv(t);
+    const file = dir + "/report.md";
+    fs.writeFileSync(file, "# Report\n\nTemporary folder resilience.");
+
+    const server = serve(testPort, "127.0.0.1", false, false, 15000);
+    t.after(() => {
+      server.close();
+      server.closeAllConnections?.();
+    });
+    await once(server, "listening");
+    const { stdout: opened } = await runCli(
+      "open",
+      file,
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(testPort),
+      "--no-browser",
+    );
+    const url = new URL(opened.trim());
+    const key = new URLSearchParams(url.hash.slice(1)).get("k");
+
+    const waiting = runCli(
+      "wait",
+      file,
+      "--follow",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(testPort),
+      "--timeout",
+      "16",
+    );
+    for (let i = 0; i < 60 && !fs.existsSync(file + ".annotations.json"); i++)
+      await new Promise((r) => setTimeout(r, 50));
+
+    // Empty/remove the temporary socket folder in the middle while Reader & wait run.
+    fs.rmSync(runtimeDir, { recursive: true, force: true });
+    fs.rmSync(
+      "/tmp/annotations-" +
+        process.getuid() +
+        "/" +
+        testPort +
+        "-127.0.0.1.sock",
+      { force: true },
+    );
+
+    // Cross the 10-second follow heartbeat boundary so wait --follow probes again.
+    await new Promise((r) => setTimeout(r, 10500));
+
+    const state = await (
+      await fetch(url.origin + "/state" + url.search, {
+        headers: { "x-annotations-key": key },
+      })
+    ).json();
+    const askRes = await fetch(url.origin + "/change" + url.search, {
+      method: "POST",
+      headers: {
+        origin: url.origin,
+        "content-type": "application/json",
+        "x-annotations-key": key,
+      },
+      body: JSON.stringify({
+        action: "ask",
+        start: 0,
+        end: 6,
+        digest: state.documentHash,
+        text: "Did wait survive?",
+      }),
+    });
+    assert.equal(askRes.status, 200);
+
+    const batch = JSON.parse((await waiting).stdout);
+    assert.equal(batch.closed, undefined);
+    assert.equal(batch.items?.[0]?.id, "Q1");
+
+    const answersFile = dir + "/answers.json";
+    fs.writeFileSync(
+      answersFile,
+      JSON.stringify([{ id: "Q1", revision: 1, text: "Still running." }]),
+    );
+    const answered = JSON.parse(
+      (await runCli("answer", file, answersFile)).stdout,
+    );
+    assert.deepEqual(answered.answered, ["Q1"]);
+
+    const closed = JSON.parse(
+      (await runCli("close", "--host", "127.0.0.1", "--port", String(testPort)))
+        .stdout,
+    );
+    assert.equal(closed.closed, 1);
+  },
+);

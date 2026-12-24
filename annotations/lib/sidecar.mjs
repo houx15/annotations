@@ -411,12 +411,12 @@ function available(data, agent) {
   );
   return data.items.filter((i) => openQuestion(i) && !held.has(i.id));
 }
-function liveWaiter(mark) {
+export function hasLiveWaiter(mark) {
+  const age = Date.now() - Date.parse(mark?.heartbeat);
   if (
-    !recent(mark, 25000) ||
-    !Number.isSafeInteger(mark.pid) ||
-    mark.pid <= 0 ||
-    mark.pid === process.pid
+    !(age > -5000 && age < 25000) ||
+    !Number.isSafeInteger(mark?.pid) ||
+    mark.pid <= 0
   )
     return false;
   try {
@@ -425,6 +425,9 @@ function liveWaiter(mark) {
   } catch (error) {
     return error.code === "EPERM";
   }
+}
+function liveWaiter(mark) {
+  return mark?.pid !== process.pid && hasLiveWaiter(mark);
 }
 
 export async function wait(file, agent, seconds, ready, alive) {

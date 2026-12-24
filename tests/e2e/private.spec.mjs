@@ -177,3 +177,99 @@ test("Reading and drafting extend idle life, a disconnected Reader preserves the
     await closeReaders(address.host, port);
   }
 });
+
+test("Reopening after idle expiry keeps the earlier link working, preserves comments-only, and close revokes it", async ({
+  context,
+}) => {
+  const fullPort = await readerPort();
+  const guestPort = await readerPort();
+  const fullAddr = readerAddress("127.0.0.1", fullPort);
+  const guestAddr = readerAddress("127.0.0.1", guestPort);
+  const home = test.info().outputPath("home");
+  const runtime = fs.mkdtempSync("/tmp/ann-e2e-");
+  fs.chmodSync(runtime, 0o700);
+  fs.mkdirSync(home, { recursive: true });
+  const file = test.info().outputPath("persistent.md");
+  fs.writeFileSync(file, "# Persistent link\n\nMorning review over Tailscale.");
+
+  const prevState = process.env.ANNOTATIONS_STATE_DIR;
+  const prevRuntime = process.env.ANNOTATIONS_RUNTIME_DIR;
+  process.env.ANNOTATIONS_STATE_DIR = home + "/state";
+  process.env.ANNOTATIONS_RUNTIME_DIR = runtime;
+
+  const openPage = async (origin, key) => {
+    const tab = await context.newPage();
+    await tab.goto(origin + "/unlock?file=" + encodeURIComponent(file));
+    await tab.evaluate((k) => {
+      location.hash = "k=" + k;
+    }, key);
+    return tab;
+  };
+
+  try {
+    // 1. Open full and comments-only links, let both expire from idle.
+    const s1 = serve(fullPort, fullAddr.host, false, false, 450);
+    await once(s1, "listening");
+    const firstKey = await register(fullAddr, file, false);
+
+    const g1 = serve(guestPort, guestAddr.host, false, true, 450);
+    await once(g1, "listening");
+    const guestKey = await register(guestAddr, file, true);
+
+    await Promise.all([once(s1, "close"), once(g1, "close")]);
+
+    // 2. Reopen both: old links still work in fresh tabs, comments-only stays comments-only.
+    const s2 = serve(fullPort, fullAddr.host);
+    await once(s2, "listening");
+    expect(await register(fullAddr, file, false)).toBe(firstKey);
+
+    const tab1 = await openPage(fullAddr.origin, firstKey);
+    await expect(tab1.locator("article h1")).toHaveText("Persistent link");
+    await expect(tab1.locator("#export")).toBeVisible();
+    await tab1.close();
+
+    const g2 = serve(guestPort, guestAddr.host, false, true, 450);
+    await once(g2, "listening");
+    expect(await register(guestAddr, file, true)).toBe(guestKey);
+
+    const guestTab = await openPage(guestAddr.origin, guestKey);
+    await expect(guestTab.locator("article h1")).toHaveText("Persistent link");
+    await expect(guestTab.locator("#export")).toBeHidden();
+    await guestTab.close();
+    await once(g2, "close");
+
+    // 3. Reopen guestPort in full mode: guestKey is refused.
+    const g3 = serve(guestPort, guestAddr.host, false, false);
+    await once(g3, "listening");
+    await register(guestAddr, file, false);
+    const upgradedAttempt = await openPage(guestAddr.origin, guestKey);
+    await expect(upgradedAttempt.locator("#ended")).toContainText(
+      "Invalid link",
+    );
+    await upgradedAttempt.close();
+
+    // 4. Explicit close revokes firstKey for good.
+    await closeReaders(fullAddr.host, fullPort);
+    const s3 = serve(fullPort, fullAddr.host);
+    await once(s3, "listening");
+    const rotatedKey = await register(fullAddr, file, false);
+    expect(rotatedKey).not.toBe(firstKey);
+
+    const revokedTab = await openPage(fullAddr.origin, firstKey);
+    await expect(revokedTab.locator("#ended")).toContainText("Invalid link");
+    await revokedTab.close();
+  } finally {
+    await closeReaders(fullAddr.host, fullPort);
+    await closeReaders(guestAddr.host, guestPort);
+    if (prevState === undefined) delete process.env.ANNOTATIONS_STATE_DIR;
+    else process.env.ANNOTATIONS_STATE_DIR = prevState;
+    if (prevRuntime === undefined) delete process.env.ANNOTATIONS_RUNTIME_DIR;
+    else process.env.ANNOTATIONS_RUNTIME_DIR = prevRuntime;
+    fs.rmSync(runtime, { recursive: true, force: true });
+    for (const p of [fullPort, guestPort])
+      fs.rmSync(
+        "/tmp/annotations-" + process.getuid() + "/" + p + "-127.0.0.1.sock",
+        { force: true },
+      );
+  }
+});

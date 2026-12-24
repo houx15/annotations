@@ -70,5 +70,5 @@ Use `annotations task FILE ACTION` with the actions below. Keep attempt tokens p
 ## Other explicit requests
 
 - For phone access use `annotations open <file> --host "$(tailscale ip -4)" --no-browser`. Use verified Tailscale IPv4 only. Never use unsafe host binding. A nonempty `ANNOTATIONS_HOST` changes the default. Force local access with `--host 127.0.0.1`. Use `--remote` only for explicitly requested HTTPS resources on trusted reports.
-- Holders can normally edit every document on that listener, request work and approve costs. Share with `--comments-only` on a separate port. After remote review revoke all its links with `annotations close --host <ip> --port <port>` at the actual address.
+- Holders can normally edit that opened document or folder, request work and approve costs. Share with `--comments-only` on a separate port. After remote review revoke all its links with `annotations close --host <ip> --port <port>` at the actual address.
 - Only on request run `annotations export <file>` or `annotations clean <file>`. For uploads return the CLI-updated sidecar. If the CLI cannot run, explain and provide the answer batch.

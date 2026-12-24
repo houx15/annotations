@@ -2,22 +2,45 @@
 // The per-user directory keeps other local users out, even before accept().
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { revokeKeys } from "./keys.mjs";
 
-function directory() {
-  const dir = "/tmp/annotations-" + process.getuid();
+function directoryInfo() {
+  const dir =
+    process.env.ANNOTATIONS_RUNTIME_DIR ||
+    "/tmp/annotations-" + process.getuid();
+  const existed = fs.lstatSync(dir, { throwIfNoEntry: false }) !== undefined;
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(dir);
   if (!stat.isDirectory() || stat.uid !== process.getuid() || stat.mode & 0o077)
     throw Error("Unsafe Reader socket directory");
-  return dir;
+  return { dir, existed };
+}
+function directory() {
+  return directoryInfo().dir;
 }
 function socketName({ host, port }) {
   return directory() + "/" + port + "-" + host + ".sock";
 }
 
+function wakeReader({ host, port }) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host, port });
+    const done = (alive) => {
+      socket.destroy();
+      resolve(alive);
+    };
+    socket.setTimeout(300, () => done(false));
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+  });
+}
+
 const oldReader =
   "This Reader is from an older version. Close it and open again. / 阅读器版本较旧，请关闭后重新打开。";
-function request(socketPath, path, file) {
+function rawRequest(socketPath, path, file) {
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
@@ -49,7 +72,10 @@ function request(socketPath, path, file) {
                     : "Reader refused " + path),
               ),
             );
-          resolve(value);
+          resolve({
+            body: value,
+            instance: res.headers["x-annotations-instance"],
+          });
         });
       },
     );
@@ -60,17 +86,35 @@ function request(socketPath, path, file) {
     req.end(file);
   });
 }
+
+async function requestMeta(socketPath, path, file, address) {
+  const first = await rawRequest(socketPath, path, file);
+  if (first !== null || !address || !(await wakeReader(address))) return first;
+  for (let i = 0; i < 12; i++) {
+    await delay(50);
+    const retry = await rawRequest(socketPath, path, file);
+    if (retry !== null) return retry;
+  }
+  return null;
+}
+
+async function request(socketPath, path, file, address) {
+  return (await requestMeta(socketPath, path, file, address))?.body ?? null;
+}
+
 export const register = (address, file, commentsOnly = false) =>
   request(
     socketName(address),
     commentsOnly ? "/open-comments" : "/open-tasks",
     file,
+    address,
   );
 export async function taskRequest(address, payload) {
   const result = await request(
     socketName(address),
     "/task",
     JSON.stringify(payload),
+    address,
   );
   if (!result)
     throw Error(
@@ -82,17 +126,25 @@ export async function taskRequest(address, payload) {
 // Probe capabilities without resetting idle time. Older Readers count
 // heartbeat-driven page refreshes as activity and cannot safely be followed.
 export function followReader(address) {
-  const socket = socketName(address);
-  const inode = () => fs.statSync(socket, { throwIfNoEntry: false })?.ino;
-  const initial = inode();
+  let expectedInstance,
+    attached = false;
   return async () => {
     for (let attempt = 0; ; attempt++) {
-      if (initial === undefined || inode() !== initial) return false;
       try {
-        const response = await request(socket, "/follow");
-        if (response === null || inode() !== initial) return false;
-        if (!response) throw Error(oldReader);
-        return JSON.parse(response);
+        const response = await requestMeta(
+          socketName(address),
+          "/follow",
+          "",
+          address,
+        );
+        if (response === null) return false;
+        if (!response.body) throw Error(oldReader);
+        const parsed = JSON.parse(response.body);
+        if (!attached) {
+          expectedInstance = response.instance;
+          attached = true;
+        } else if (response.instance !== expectedInstance) return false;
+        return { commentsOnly: Boolean(parsed.commentsOnly) };
       } catch (error) {
         if (attempt >= 2 || !["ABORT_ERR", "ECONNRESET"].includes(error.code))
           throw error;
@@ -103,7 +155,8 @@ export function followReader(address) {
 
 // Match live jobs, never trust a listener address supplied by a sidecar.
 export async function readyTasks(address, file, ids) {
-  const dir = directory();
+  const { dir, existed } = directoryInfo();
+  if (!address && !existed) await delay(500);
   const sockets = address
     ? [socketName(address)]
     : fs
@@ -118,6 +171,7 @@ export async function readyTasks(address, file, ids) {
             path,
             "/ready",
             JSON.stringify({ file, ids }),
+            address,
           );
           if (result) return JSON.parse(result);
         } catch (error) {
@@ -136,18 +190,32 @@ export async function readyTasks(address, file, ids) {
 }
 
 export async function closeReaders(host, port) {
-  const dir = directory();
-  const sockets = fs
-    .readdirSync(dir)
-    .filter(
-      (name) =>
-        name.endsWith(".sock") &&
-        (!port || name.startsWith(port + "-")) &&
-        (!host || name.endsWith("-" + host + ".sock")),
-    );
   let count = 0;
-  for (const name of sockets)
-    if (await request(dir + "/" + name, "/close")) count++;
+  if (host && port) {
+    if (await request(socketName({ host, port }), "/close", "", { host, port }))
+      count++;
+  } else {
+    const { dir, existed } = directoryInfo();
+    if (!existed) await delay(500);
+    const match = (name) =>
+      name.endsWith(".sock") &&
+      (!port || name.startsWith(port + "-")) &&
+      (!host || name.endsWith("-" + host + ".sock"));
+    let sockets = fs.readdirSync(dir).filter(match);
+    if (!sockets.length && port) {
+      if (
+        await request(socketName({ host: "127.0.0.1", port }), "/close", "", {
+          host: "127.0.0.1",
+          port,
+        })
+      )
+        count++;
+      sockets = [];
+    }
+    for (const name of sockets)
+      if (await request(dir + "/" + name, "/close")) count++;
+  }
+  await revokeKeys(host, port);
   return count;
 }
 
@@ -156,12 +224,16 @@ export function listenControl(
   open,
   close,
   body,
-  { commentsOnly = false, task, poll } = {},
+  { commentsOnly = false, task, poll, follow, revoke } = {},
 ) {
-  const path = socketName(address);
-  // Only the process which has already bound this exact TCP endpoint gets here.
-  fs.rmSync(path, { force: true });
-  const control = http.createServer(async (req, res) => {
+  const instance = randomUUID();
+  let control = null,
+    currentIno = null,
+    binding = false,
+    closed = false;
+
+  const handler = async (req, res) => {
+    res.setHeader("X-Annotations-Instance", instance);
     try {
       if (
         req.method === "POST" &&
@@ -173,18 +245,18 @@ export function listenControl(
             .end(
               "Reader mode differs. Use another port or close this listener first.",
             );
-        return res.end(open(await body(req)));
+        return res.end(await open(await body(req)));
       }
-      if (req.method === "POST" && req.url === "/follow")
+      if (req.method === "POST" && req.url === "/follow") {
+        follow?.();
         return res.end(JSON.stringify({ commentsOnly }));
+      }
       if (req.method === "POST" && req.url === "/ready" && poll) {
         const { file, ids } = JSON.parse(await body(req));
         const ready = await poll(file, ids);
         const { host, port } = address;
         return res.end(
-          ready
-            ? JSON.stringify(ready.map((task) => ({ ...task, host, port })))
-            : "",
+          ready ? JSON.stringify(ready.map((t) => ({ ...t, host, port }))) : "",
         );
       }
       if (req.method === "POST" && req.url === "/task" && task) {
@@ -197,13 +269,83 @@ export function listenControl(
         }
       }
       if (req.method === "POST" && req.url === "/close") {
-        close();
-        return res.end("closed");
+        await revoke?.();
+        return res.end("closed", close);
       }
     } catch {
       /* Send no paths or secrets on failure. */
     }
     res.writeHead(400).end();
-  });
-  return control.listen(path);
+  };
+
+  function bindFresh(initial) {
+    if (closed || binding) return;
+    let path;
+    try {
+      path = socketName(address);
+    } catch (error) {
+      if (initial) throw error;
+      return;
+    }
+    // Only the process which has already bound this exact TCP endpoint gets here.
+    if (initial) fs.rmSync(path, { force: true });
+    const next = http.createServer(handler);
+    binding = true;
+    control = next;
+    next.on("error", () => {
+      binding = false;
+    });
+    next.listen(path, () => {
+      binding = false;
+      currentIno = fs.lstatSync(path, { throwIfNoEntry: false })?.ino ?? null;
+    });
+    currentIno = fs.lstatSync(path, { throwIfNoEntry: false })?.ino ?? null;
+  }
+
+  function ensure() {
+    if (closed || binding) return;
+    let path;
+    try {
+      path = socketName(address);
+    } catch {
+      return;
+    }
+    const stat = fs.lstatSync(path, { throwIfNoEntry: false });
+    if (
+      control &&
+      stat &&
+      stat.isSocket() &&
+      (currentIno === null || stat.ino === currentIno)
+    )
+      return;
+    if (!control) {
+      bindFresh(false);
+      return;
+    }
+    // Close the unlinked Unix socket server before rebinding the same path so
+    // libuv pipe cleanup never unlinks the newly bound socket file.
+    const previous = control;
+    control = null;
+    currentIno = null;
+    binding = true;
+    previous.close(() => {
+      binding = false;
+      if (!closed) bindFresh(false);
+    });
+    previous.closeAllConnections?.();
+  }
+
+  bindFresh(true);
+  const heal = setInterval(ensure, 400);
+  heal.unref();
+
+  return {
+    ensure,
+    close() {
+      if (closed) return;
+      closed = true;
+      clearInterval(heal);
+      control?.close();
+    },
+  };
 }
