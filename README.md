@@ -38,7 +38,7 @@ test -r "$HOME/.agents/skills/annotations/SKILL.md"
 test -r "$HOME/.claude/skills/annotations/SKILL.md"
 ```
 
-Expect the CLI under `~/.local/bin`, version `1.2.0` and usage text. Add the PATH line to your shell profile if needed (for example, `~/.zprofile` for macOS login shells using zsh). The installer copies the runtime, so the checkout is optional after the walkthrough. Restart the agent session to refresh its skills.
+Expect the CLI under `~/.local/bin`, version `1.3.0` and usage text. Add the PATH line to your shell profile if needed (for example, `~/.zprofile` for macOS login shells using zsh). The installer copies the runtime, so the checkout is optional after the walkthrough. Restart the agent session to refresh its skills.
 
 | Agent | Installed under | Try in a new session |
 | --- | --- | --- |

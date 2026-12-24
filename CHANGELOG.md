@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.3.0
+
+- The Reader stays open while your agent waits for comments. Otherwise it closes after two idle hours, or 24 hours with pending work.
+- Reopen the same document at the same address, port and access mode to get the same link. Closing a tab keeps the link. Running `annotations close` revokes it. Clearing the temporary folder no longer interrupts a running Reader.
+- Each link opens only its document or folder and linked results, even when other documents share the port. Saved keys stay on this computer, readable only by your account.
+- When you restart the Reader after upgrading, older links stop working. Open each document again for a new link.
+
+智能体等待批注时，阅读器会一直开着。否则，闲置两小时后关闭，有待处理任务时为 24 小时。
+
+用相同的地址、端口和访问模式重新打开同一文档，链接不变。关闭标签页会保留链接，运行 `annotations close` 才会撤销。清空临时目录也不会打断正在运行的阅读器。
+
+即使共用端口，每个链接也只能打开对应的文档或目录及其关联成果。密钥保存在本机，仅当前账户可读。
+
+升级并重启阅读器后，旧版链接会失效。请重新打开各文档，获取新链接。
+
 ## v1.2.0
 
 - Opening a document for review now starts continuous answers by default. Ask for the link alone or say you only want to read to opt out.

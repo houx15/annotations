@@ -28,6 +28,6 @@ test("global and command help match the published reference without opening file
     const output = cli(...args, "--help");
     assert.ok(output.startsWith("Usage: annotations " + command));
     assert.ok(reference.includes("\n" + output + "\n"));
-    assert.equal(cli(...args, "--version"), "1.2.0");
+    assert.equal(cli(...args, "--version"), "1.3.0");
   }
 });
