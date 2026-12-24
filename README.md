@@ -4,9 +4,9 @@ Select a passage in a local Markdown or HTML file, ask a question, and see your 
 
 在本地 Markdown 或 HTML 文件中选中文字提问，智能体会在段落旁回答。提问和回答保存在同目录的批注文件中，原文保持不变。[中文使用指南](annotations/README.md)
 
-**Ask your agent to “open report.md for review”.** It sends a private link and waits for questions by default, including when it opens a report it just wrote. Say “link only” or “I only want to read” to skip waiting. The Reader runs locally and has no AI of its own. Your agent answers using your account and quota. Keep that session open. If no agent is answering, the copy button beside the saved status gives you a prompt to paste into a new session on the same computer.
+**Ask your agent to “open report.md for review”.** It sends a private link and waits for questions by default, including when it opens a report it just wrote. Say “link only” or “I only want to read” to skip waiting. The Reader runs locally and has no AI of its own. Your agent answers using your account and quota. Keep that session open. If no agent is answering, **Ask AI to answer** in the question card copies a prompt to paste into a new session on the same computer.
 
-**对智能体说“打开 report.md 让我批注”。** 它会给出私密链接并开始等你提问，写完报告后打开供你批注时也是如此。只想阅读或只要链接时请直接说明。阅读器在本机运行，自身没有 AI。回答来自你自己的智能体，使用你的账号和额度。请保持会话开启。若暂无 AI 回答，复制“已保存”旁的提示词，粘贴到同一台电脑上的新会话中即可继续。
+**对智能体说“打开 report.md 让我批注”。** 它会给出私密链接并开始等你提问，写完报告后打开供你批注时也是如此。只想阅读或只要链接时请直接说明。阅读器在本机运行，自身没有 AI。回答来自你自己的智能体，使用你的账号和额度。请保持会话开启。若暂无 AI 回答，在问题卡片中点**叫 AI 来回答**，复制提示词，粘贴到同一台电脑上的新会话中即可继续。
 
 ![An answered question about a 25% increase in Saturday library visits, next to the selected sentence and its source table](docs/images/reader.png)
 
@@ -67,7 +67,7 @@ In your agent, ask “Open report.md for review” from that folder, or include 
 The full URL contains a private key, even on loopback. Keep it out of shared chats, logs and screenshots. Use `annotations open report.md --no-browser` to copy it privately without passing it to a browser launcher.
 
 1. Select **Saturday visits rose by 25%**. Click **Ask**, type “How did we get 25%?” and press Enter.
-2. Read the answer in the margin. A follow-up reopens the thread. If you started the Reader yourself, use the prompt next to the saved status to bring in your agent.
+2. Read the answer in the margin. A follow-up reopens the thread. If you started the Reader yourself, choose **Ask AI to answer** and paste the prompt into your agent.
 3. Try **Highlight** to keep a note. **Edit** changes the document directly. An agent’s proposed wording stays pending until you choose **Accept**.
 4. To share a marked-up copy, run `annotations export report.md`. This writes the original and saves `report.md.pre-export`. Run `annotations clean report.md` to remove the markup before exporting again. Keep the backup and `report.md.annotations.json` together with the document. Pending suggestions appear as comments in Markdown. The Reader hides the exported Markdown markers and keeps the original passages and notes visible in a read-only view. Choose **Clean file** to resume annotating.
 5. Stop the default local Reader with `annotations close --host 127.0.0.1 --port 4871`. Use the actual port if you changed it.
@@ -80,7 +80,7 @@ The full URL contains a private key, even on loopback. Keep it out of shared cha
 | Export annotations | 导出批注 | Embed threads as CriticMarkup or HTML |
 | Clean exported annotations | 清除导出 | Remove exported markup and keep the sidecar |
 
-Claude Code can wait in the background. Codex may occupy the current turn, and hosts that need repeated model calls to check a shell can use quota while idle. See [agent setup](docs/agents.md). The Reader shows an agent name only for open questions. If a wait or answer stops reporting activity for 25 seconds, the name disappears. A long answer can still arrive.
+Claude Code can wait in the background. Codex may occupy the current turn, and hosts that need repeated model calls to check a shell can use quota while idle. See [agent setup](docs/agents.md). Each open question shows who is answering or whose turn it is. A missing wait heartbeat clears after 25 seconds. After five minutes on an answer, the card says it is taking longer than usual and offers **Ask AI to answer** again. A late answer can still arrive. Only the first reply to an open question is saved.
 
 ## Ask for work in a comment
 

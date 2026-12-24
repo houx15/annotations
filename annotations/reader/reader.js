@@ -861,6 +861,11 @@ function cardFor(item) {
       if (m.suggestion) suggestion(content, item, index);
     }
   }
+  if (kind === "question" && status === "open") {
+    const slot = el("div", null, "presence");
+    slot.setAttribute("role", "status");
+    card.append(slot);
+  }
   if (kind === "edit") editCard(card, item);
   if (status === "answered" || kind === "highlight") {
     const reply = el("textarea");
@@ -940,12 +945,11 @@ function cards() {
     }
   }
   margin.dataset.empty = t("No matching notes", "暂无符合条件的批注");
+  watch();
   layout();
 }
 let receivedAt;
-const watchText = el("span");
-watchText.setAttribute("role", "status");
-const copyAgent = button(null, async () => {
+async function copyPrompt() {
   // Quote shell metacharacters even if the user runs the embedded command.
   const path = /^[a-zA-Z0-9_./ -]+$/.test(rootFile)
     ? JSON.stringify(rootFile)
@@ -974,42 +978,74 @@ const copyAgent = button(null, async () => {
         throw Error(t("Copy failed", "复制失败"));
     } finally {
       input.remove();
-      copyAgent.focus();
     }
   }
-  toast(t("Prompt copied", "已复制提示词"));
-});
-copyAgent.id = "copy-agent";
-copyAgent.title = t("Copy prompt for your AI agent", "复制给智能体的提示词");
-copyAgent.setAttribute("aria-label", copyAgent.title);
-copyAgent.append($("icon-copy") ? icon("copy") : t("Copy", "复制"));
-$("watch").append(icon("bot"), watchText, copyAgent);
+}
 function watch() {
-  const box = $("watch");
-  box.hidden = !data.items?.some(
+  if (!data.items) return;
+  const time = data.serverTime + Date.now() - receivedAt;
+  const age = (mark) => time - Date.parse(mark?.heartbeat);
+  const waiting = [data.watch, data.rootWatch].find(
+    (mark) => age(mark) >= 0 && age(mark) < 25000,
+  );
+  const open = data.items.filter(
     (i) => i.kind === "question" && i.status === "open",
   );
-  if (box.hidden) return;
-  const time = data.serverTime + Date.now() - receivedAt;
-  const live = (mark) => {
-    const age = time - Date.parse(mark?.heartbeat);
-    return age >= 0 && age < 25000;
-  };
-  const waiting = [data.watch, data.rootWatch].find(live);
-  const writer =
-    live(data.writing) &&
-    Array.isArray(data.writing.ids) &&
-    data.items.some(
-      (i) => i.status === "open" && data.writing.ids.includes(i.id),
+  // The agent takes a batch in returned order. Later arrivals join the queue.
+  const first =
+    Array.isArray(data.writing?.ids) &&
+    open.find((i) => data.writing.ids.includes(i.id));
+  const writing = first && age(data.writing) >= 0 && age(data.writing) < 300000;
+  const handoff =
+    age(data.handoff) >= 0 && age(data.handoff) < 25000 ? data.handoff : null;
+  for (const item of open) {
+    const slot = $(item.id)?.querySelector(":scope > .presence");
+    if (!slot) continue;
+    const agent = writing
+      ? data.writing.agent
+      : (waiting?.agent ?? handoff?.agent);
+    let message;
+    if (writing && first === item)
+      message = agent + t(" is writing", " 正在回答");
+    else if (writing || (handoff && !waiting))
+      message = t(`Waiting for ${agent}`, `等待 ${agent} 回答`);
+    else if (waiting) message = agent + t(" is waiting", " 正在等待批注");
+    else if (first) message = t("Taking longer than usual", "这次回答比平时慢");
+    else message = t("Saved · No AI answering yet", "已保存，还没有 AI 在回答");
+    if (slot.dataset.message === message) continue;
+    slot.dataset.message = message;
+    slot.classList.toggle("inactive", !agent);
+    slot.replaceChildren();
+    if (agent) {
+      const avatar = el("span", null, "avatar bot");
+      if ($("icon-bot")) avatar.append(icon("bot"));
+      slot.append(avatar, el("span", message, "agent-state"));
+      continue;
+    }
+    const copy = button(
+      null,
+      async () => {
+        await copyPrompt();
+        if (slot.dataset.message !== message) return;
+        slot.replaceChildren(
+          t(
+            "Copied. Paste into Claude Code or Codex",
+            "已复制，粘贴给 Claude Code 或 Codex",
+          ),
+        );
+        setTimeout(() => {
+          if (slot.isConnected && slot.dataset.message === message) {
+            delete slot.dataset.message;
+            watch();
+          }
+        }, 5000);
+      },
+      "copy-agent",
     );
-  const message = writer
-    ? data.writing.agent + t(" is writing", " 正在回答")
-    : waiting
-      ? waiting.agent + t(" is waiting", " 正在等待批注")
-      : t("Saved · No AI answering yet", "已保存，暂无 AI 回答");
-  copyAgent.hidden = writer || !!waiting;
-  box.classList.toggle("offline", !copyAgent.hidden);
-  if (watchText.textContent !== message) watchText.textContent = message;
+    if ($("icon-copy")) copy.append(icon("copy"));
+    copy.append(t("Ask AI to answer", "叫 AI 来回答"));
+    slot.append(el("span", message), copy);
+  }
 }
 async function loadImage(image, url) {
   try {
@@ -1075,7 +1111,7 @@ async function load(passive = false) {
     if (n !== seq) return;
   }
   receivedAt = Date.now();
-  data = { ...data, export: null, writing: null, ...next };
+  data = { ...data, export: null, writing: null, handoff: null, ...next };
   if (data.parent) {
     $("name").textContent = document.title = data.document;
     $("path").textContent =
@@ -1201,7 +1237,6 @@ async function load(passive = false) {
   $("clean").hidden = annotationOnly() || !data.export;
   $("export").hidden = annotationOnly() || exported;
   $("export").disabled = !!data.export;
-  watch();
   cards();
   paint();
 }
@@ -1311,7 +1346,7 @@ if (file && !restoring) {
   networkEvents(() => refresh(true));
   refresh();
   const watchTimer = setInterval(() => {
-    if ($("watch")) watch();
+    if ($("margin")) watch();
     else clearInterval(watchTimer);
   }, 1000);
 }

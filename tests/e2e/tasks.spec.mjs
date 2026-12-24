@@ -117,11 +117,11 @@ test("Reader tasks stay in the thread, support child annotations and return afte
   ]);
   await expect.poll(() => read(file).watch?.agent).toBe("Codex");
   await ask(page, "four-inch", "How?");
-  await expect(page.locator("#watch")).toHaveText("Codex is waiting");
+  await expect(page.locator(".presence")).toHaveText("Codex is waiting");
   expect(JSON.parse(await waiting).document).toBe(
     fs.realpathSync(test.info().outputPath("Notes #1-notes/Water levels.md")),
   );
-  await expect(page.locator("#watch")).toHaveText("Codex is writing");
+  await expect(page.locator(".presence")).toHaveText("Codex is writing");
   const child = path.join(path.dirname(file), "Notes #1-notes/Water levels.md");
   expect(read(child).items[0].thread[0].text).toBe("How?");
   fs.writeFileSync(

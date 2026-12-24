@@ -139,7 +139,15 @@ export async function transaction(
     const result = update(data, source, doc, diskSource, (fn) =>
       commits.push(fn),
     );
-    if (data.writing && !writing(data)) delete data.writing;
+    if (data.writing && !pendingBatch(data)) delete data.writing;
+    if (
+      data.handoff &&
+      (data.watch ||
+        data.writing ||
+        !recent(data.handoff, 25000) ||
+        !data.items.some(openQuestion))
+    )
+      delete data.handoff;
     if (!readOnly && JSON.stringify(data) !== before)
       atomic(side(file), JSON.stringify(data, null, 2) + "\n");
     for (const commit of commits) commit();
@@ -312,6 +320,19 @@ export function answer(file, answers, agent) {
       i.status = "answered";
       answered.push(id);
     }
+    // A saved reply is a fresh signal. Allow the next question in this
+    // batch its own five minutes. For arrivals outside the batch, bridge
+    // the short gap before the next wait without reserving another claim.
+    const batch = data.writing;
+    if (
+      batch?.agent === agent &&
+      Array.isArray(batch?.ids) &&
+      answered.some((id) => batch.ids.includes(id))
+    ) {
+      if (pendingBatch(data)) batch.heartbeat = now();
+      else if (data.items.some(openQuestion))
+        data.handoff = { agent, heartbeat: now() };
+    }
     return { answered, refused };
   });
 }
@@ -333,13 +354,17 @@ export function stats(data) {
 }
 const openQuestion = (i) =>
   !i.deleted && i.kind === "question" && i.status === "open";
-function recent(mark) {
+function recent(mark, lifetime) {
   const age = Date.now() - Date.parse(mark?.heartbeat);
-  return age >= 0 && age < 25000;
+  return age >= 0 && age < lifetime;
 }
+// Keep an overdue batch visible until it closes or a new waiter takes over.
+// The timestamp limits exclusivity, not whether a late answer may be saved.
 function writing(data) {
+  return recent(data.writing, 300000) && pendingBatch(data);
+}
+function pendingBatch(data) {
   return (
-    recent(data.writing) &&
     Array.isArray(data.writing.ids) &&
     data.items.some((i) => openQuestion(i) && data.writing.ids.includes(i.id))
   );
@@ -360,7 +385,10 @@ export async function wait(file, agent, seconds, ready, alive) {
       if (Date.now() - heartbeat >= 10000) {
         if (alive && !(await alive())) return { closed: true };
         const acquired = await transaction(file, (d) => {
-          if (writing(d) || (recent(d.watch) && d.watch.pid !== process.pid))
+          if (
+            writing(d) ||
+            (recent(d.watch, 25000) && d.watch.pid !== process.pid)
+          )
             return false;
           d.watch = { agent, heartbeat: now(), pid: process.pid };
           return true;

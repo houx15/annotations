@@ -218,9 +218,9 @@ for (const f of fixtures)
         "2",
       ]);
       await expect.poll(() => read(file).watch?.agent).toBe("Agent");
-      await expect(page.locator("#watch")).toBeHidden();
+      await expect(page.locator(".presence")).toBeHidden();
       await wait;
-      await expect(page.locator("#watch")).toBeHidden();
+      await expect(page.locator(".presence")).toBeHidden();
     }
     const old = f === "zh-plan.md" ? "摘要" : "summary",
       replacement = f === "zh-plan.md" ? "提要" : "abstract";

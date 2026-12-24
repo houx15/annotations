@@ -32,6 +32,14 @@
         "pid": { "type": "integer" }
       }
     },
+    "handoff": {
+      "type": "object",
+      "required": ["agent", "heartbeat"],
+      "properties": {
+        "agent": { "type": "string" },
+        "heartbeat": { "$ref": "#/$defs/time" }
+      }
+    },
     "writing": {
       "type": "object",
       "required": ["agent", "heartbeat", "ids"],

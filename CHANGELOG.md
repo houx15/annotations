@@ -3,10 +3,10 @@
 ## v1.2.0
 
 - Opening a document for review now starts continuous answers by default. Ask for the link alone or say you only want to read to opt out.
-- Open questions show who is waiting or writing. When nobody is answering, copy a prompt to resume in a fresh agent session.
+- Each question card shows who is answering or waiting. Copy a prompt to resume in a fresh session when nobody is answering or a reply takes over five minutes.
 - Follow the Reader lifetime, catch questions posted during an answer and prevent two watchers from taking the same batch. Task approvals are unchanged.
 
-打开文档供批注时，智能体默认边批边答；只想阅读或只要链接时可跳过。待回答的批注会显示谁在等待或作答。暂无 AI 回答时，可复制提示词，在新会话中继续。等待跟随阅读器运行，作答期间的新问题也会处理，并避免两个智能体重复接手。任务授权规则不变。
+打开文档供批注时，智能体默认边批边答；只想阅读或只要链接时可跳过。每张问题卡片都会显示作答或排队状态。暂无 AI 回答或作答超过五分钟时，可复制提示词，在新会话中继续。等待跟随阅读器运行，作答期间的新问题也会处理，并避免两个智能体重复接手。任务授权规则不变。
 
 ## v1.1.0
 

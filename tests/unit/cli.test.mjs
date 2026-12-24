@@ -140,13 +140,19 @@ test("one waiter takes existing questions and catches arrivals during an answer"
   assert.deepEqual(await second(), { busy: true });
   await answer(file, [{ id: "Q1", text: "One" }], "First");
   assert.equal(read(file).writing, undefined);
+  assert.equal(read(file).handoff.agent, "First");
   const next = await cli("wait", "--timeout", "5", "--agent", "First");
+  assert.equal(read(file).handoff, undefined);
   assert.deepEqual(
     next.items.map((i) => i.id),
     ["Q2"],
   );
   await transaction(file, (d) => {
-    d.writing.heartbeat = new Date(Date.now() - 30000).toISOString();
+    d.writing.heartbeat = new Date(Date.now() - 270000).toISOString();
+  });
+  assert.deepEqual(await second(), { busy: true });
+  await transaction(file, (d) => {
+    d.writing.heartbeat = new Date(Date.now() - 301000).toISOString();
   });
   assert.equal((await second()).items[0].id, "Q2");
   const results = await Promise.all(

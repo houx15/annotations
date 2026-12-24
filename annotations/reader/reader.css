@@ -99,38 +99,6 @@ small,
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-#watch:not([hidden]) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 0;
-  background: #e0ebe3;
-  color: #3d6456;
-  font-size: 12px;
-  border-radius: 20px;
-  padding: 0 10px;
-  height: 34px;
-}
-#watch.offline {
-  color: #52636c;
-  background: #eff2f3;
-}
-#watch span {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-#watch .icon {
-  flex: none;
-}
-#copy-agent {
-  padding: 8px;
-  margin-right: -6px;
-}
-#copy-agent:hover {
-  background: #dce5e8;
-}
 details {
   position: relative;
 }
@@ -296,6 +264,42 @@ iframe {
   background: var(--ink);
   color: white;
   border-color: transparent;
+}
+.presence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  margin: 14px 0 8px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.presence .avatar {
+  flex: none;
+}
+.presence .agent-state {
+  flex: 1;
+  min-width: 0;
+}
+.presence.inactive {
+  color: #52636c;
+}
+.card .copy-agent {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  padding: 6px 9px;
+  color: #315745;
+  background: #e6efe9;
+  font-size: 13px;
+  font-weight: 600;
+}
+.card .copy-agent:hover {
+  background: #d4e6db;
+}
+.card .copy-agent .icon {
+  width: 14px;
+  height: 14px;
 }
 .message > small {
   align-self: center;
@@ -559,11 +563,6 @@ main.closed {
   }
   #notes {
     order: 3;
-  }
-  #watch {
-    order: 4;
-    flex-basis: 100%;
-    text-align: center;
   }
   main {
     display: block;
