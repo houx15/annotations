@@ -62,7 +62,7 @@ export async function open(
   if (key === null) throw Error("Reader unavailable on " + origin);
   console.error(
     commentsOnly
-      ? `Comments only on ${origin}. All documents here are visible. / 仅批注，可查看此处所有文档。`
+      ? `Comments only on ${origin}. Only documents opened on this port and their linked results are visible. / 仅批注，只能查看在此端口打开的文档及其关联成果。`
       : `Private link for ${origin}: holders can read, edit, request work and approve costs for all documents opened here. Idle limit 2h, 24h with waiting or running tasks. Task commands reset it. / 持链接者可读写此处所有文档、派活和同意费用，闲置两小时后关闭，任务待确认、等待接手或进行中为 24 小时。任务命令重置计时。`,
   );
   const url =
@@ -412,7 +412,10 @@ export function serve(
                 ? edit(file, data, source, doc, payload)
                 : change(data, doc, payload);
               if (submission) result.thread.at(-1).submissionId = submission;
-              if (["ask", "reply"].includes(payload.action))
+              if (
+                ["ask", "reply"].includes(payload.action) ||
+                (commentsOnly && payload.action === "note")
+              )
                 tasks.mark(
                   file,
                   result,

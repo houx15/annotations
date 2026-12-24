@@ -62,7 +62,7 @@ Before any work run `annotations task report.md list`. Append the same `--host <
 
 Use `annotations task FILE ACTION` with the actions below. Keep attempt tokens private. Only a successful `running` response with a token allows work. Stop on a stale token or failed claim. Never duplicate work.
 
-1. `take REQUEST_ID --agent "My Agent" --plan "Compare both weekends"` posts a plan. Use the long `requestId`, never Q3. For approval add `--cost "0"` or the actual price with currency. An `approval` response has no token. Continue answering.
+1. `take REQUEST_ID --agent "My Agent" --plan "Compare both weekends"` posts a plan (one line, up to 180 characters). Use the long `requestId`, never Q3. For approval add `--cost "0"` or the actual price with currency. An `approval` response has no token. Continue answering.
 2. For approved or retried tasks in `ready` from wait or task list, run `claim TASK_ID --agent "My Agent"` once. Check the returned request, plan and cost.
 3. Report actual progress with `step TOKEN --step "Checking counts"`. For new consent use `confirm TOKEN --plan "Run comparison" --cost "0"`. It invalidates the token. Wait for another claim.
 4. For a new document pass Markdown with headings and sources on stdin to `finish TOKEN --title "Weekend staffing" --summary "Two shifts to try"`. Never create it separately. For other outcomes omit title and stdin. On failure use `fail TOKEN --summary "Missing counts"`.

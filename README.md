@@ -96,6 +96,8 @@ Tap a result card to read and annotate the new document in the same tab. **Back 
 
 **Sharing a computer or tailnet?** Anyone who can reach the Reader and has its full link can normally read and edit all documents on that listener, request work and approve costs. Use `annotations open report.md --comments-only --port 4873` for shared reading and comments without task requests, approvals or browser writes to source files. The option applies to the entire listener. Use another port or stop that listener before changing mode. Processes running as your OS account still have your file permissions.
 
+Guests see each document opened on this port, all its existing comments and answers, and any linked results. The agent is told to answer from the current document alone unless you name other files in chat. Its host may still allow it to read other files. For sensitive folders, share a copy of the report from an empty folder on a separate port.
+
 ## Read on a phone over Tailscale
 
 Connect both devices to your tailnet. On the computer with the file, check that `tailscale ip -4` prints its own IPv4 address. Use a dedicated port for a private document.
@@ -119,7 +121,7 @@ If the connection drops, keep reading. The Reader reconnects automatically and k
 - Network access to the Reader requires a network host, set explicitly or via `ANNOTATIONS_HOST`. Force loopback with `--host 127.0.0.1`. Avoid `--allow-unsafe-host` because other networks may expose documents and keys in cleartext.
 - HTML scripts run in a sandbox. External HTTPS assets are blocked by default. **Allow for this file** or `--remote` lets the browser contact external sites and load resources including scripts. Only enable this for trusted reports. Following external links also contacts other sites.
 
-Only questions and follow-ups received by this running Reader can start work. Imported or older comments can still be answered. After a restart, ask again to request work. For comments-only reviews the agent answers from this document alone unless you name additional files in chat. For other reviews the skill limits project reading to the containing Git repository or the document folder, excluding credentials, hidden entries and links outside it. These are instructions for an agent with its host’s permissions. The Reader enforces task admission, decisions, output paths and card targets. It does not sandbox an agent.
+Only questions and follow-ups received by this running Reader can start work. Imported or older comments can still be answered. After a restart, ask again to request work. Outside comments-only reviews, the skill limits project reading to the containing Git repository or the document folder, excluding credentials, hidden entries and links outside it. These are instructions for an agent with its host’s permissions. The Reader enforces task admission, decisions, output paths and card targets. It does not sandbox an agent.
 
 The first document result creates a local signing key in `~/.local/share/annotations/result-key` so cards can reopen after a restart. Keep it private. Losing the key or moving projects between computers leaves the Markdown files readable directly. Close and reopen older listeners after an upgrade and use the new link. Older Readers show task summaries as ordinary answers, without cards or controls. New fields are optional in sidecar v1. Back up the sidecar before downgrading because older writers may discard fields.
 

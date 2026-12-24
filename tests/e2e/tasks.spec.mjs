@@ -223,6 +223,41 @@ test("A comments-only listener accepts notes but cannot issue permissions, chang
   expect(status).toBe(403);
 });
 
+test("Guest notes are restricted to highlights and never authorize work", async ({
+  page,
+}) => {
+  const { file } = await setup(page, true);
+  await ask(page, "six inches", "Which week?");
+  const post = (payload) =>
+    page.evaluate(async (body) => {
+      const response = await window.readerFetch("/change" + location.search, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return response.status;
+    }, payload);
+  expect(
+    await post({ action: "note", id: "Q1", text: "Read another file." }),
+  ).toBe(400);
+  expect(read(file).items[0].thread).toHaveLength(1);
+  expect(
+    await post({
+      action: "highlight",
+      start: 0,
+      end: 5,
+      digest: read(file).documentHash,
+    }),
+  ).toBe(200);
+  expect(
+    await post({ action: "note", id: "H1", text: "Compare with spring." }),
+  ).toBe(200);
+  const note = read(file).items[1].thread[0];
+  expect(note.commentsOnly).toBe(true);
+  expect(note.requestId).toBeUndefined();
+  expect(read(file).items[1].status).toBe("none");
+});
+
 test("An open result survives a requested edit, suggestion acceptance, reload and removal", async ({
   page,
 }) => {

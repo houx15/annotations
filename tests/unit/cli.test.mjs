@@ -248,6 +248,37 @@ test("A killed waiter can be replaced immediately", async (t) => {
   await ask();
   assert.equal((await take()).items?.[0].id, "Q1");
 });
+for (const shell of [false, true])
+  test(
+    "A wait ends when its agent dies" + (shell ? " behind a shell" : ""),
+    async (t) => {
+      const { file, ask, take } = settled(t);
+      // Keep the intermediate shell alive until wait exits, as in background Bash.
+      const host = promisify(execFile)(process.execPath, [
+        "-e",
+        'require("node:child_process").spawn(process.argv[1], process.argv.slice(2), { stdio: "ignore" })',
+        ...(shell ? ["/bin/sh", "-c", '"$@"; exit $?', "sh"] : []),
+        process.execPath,
+        "annotations/bin/annotations.mjs",
+        "wait",
+        file,
+        "--timeout",
+        "10",
+      ]);
+      t.after(() => {
+        if (host.child.exitCode === null && !host.child.signalCode)
+          host.child.kill();
+      });
+      for (let i = 0; i < 120 && !read(file).watch; i++) await delay(25);
+      assert.ok(read(file).watch);
+      host.child.kill("SIGKILL");
+      await assert.rejects(host, { signal: "SIGKILL" });
+      for (let i = 0; i < 80 && read(file).watch; i++) await delay(25);
+      assert.equal(read(file).watch, null);
+      await ask();
+      assert.equal((await take("Replacement")).items?.[0].id, "Q1");
+    },
+  );
 for (const other of ["A", "B"])
   test(
     "A late answer cannot swallow a follow-up after another session of " +
