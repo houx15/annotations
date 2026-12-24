@@ -4,13 +4,23 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import { read, answer } from "../../annotations/lib/sidecar.mjs";
+import { readerPort } from "./port.mjs";
 
-const port = 41000 + (process.pid % 10000);
-const address = ["--host", "127.0.0.1", "--port", String(port)];
+let port;
+test.beforeEach(async () => {
+  port = await readerPort();
+});
 const cli = (args, input) => {
   const child = promisify(execFile)(
     process.execPath,
-    ["annotations/bin/annotations.mjs", ...args, ...address],
+    [
+      "annotations/bin/annotations.mjs",
+      ...args,
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(port),
+    ],
     { env: { ...process.env, HOME: test.info().outputDir } },
   );
   child.child.stdin.end(input);

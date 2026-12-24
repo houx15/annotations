@@ -8,8 +8,12 @@ import {
   read,
   transaction,
 } from "../../annotations/lib/sidecar.mjs";
+import { readerPort } from "./port.mjs";
 
-const port = 53000 + (process.pid % 8000);
+let port;
+test.beforeEach(async () => {
+  port = await readerPort();
+});
 const cli = (...args) =>
   promisify(execFile)(
     process.execPath,
