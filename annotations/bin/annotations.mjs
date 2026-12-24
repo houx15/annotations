@@ -126,7 +126,7 @@ async function run() {
         break;
       case "task":
       case "wait": {
-        const { taskRequest, readyTasks } =
+        const { taskRequest, readyTasks, followReader } =
           await import("../reader/control.mjs");
         const { readerAddress } = await import("../reader/address.mjs");
         const address = readerAddress(
@@ -135,8 +135,9 @@ async function run() {
           true,
         );
         if (command === "wait") {
+          const follow = args.includes("--follow");
           const endpoint =
-            host || args.includes("--port") || process.env.PORT
+            follow || host || args.includes("--port") || process.env.PORT
               ? address
               : undefined;
           const warned = new Set();
@@ -144,7 +145,7 @@ async function run() {
             await wait(
               file,
               agent,
-              Number(option("--timeout", 900)),
+              Number(option("--timeout", follow ? Infinity : 7200)),
               async (target, ids) => {
                 try {
                   return await readyTasks(endpoint, target, ids);
@@ -157,6 +158,7 @@ async function run() {
                   return [];
                 }
               },
+              follow ? followReader(address, file) : undefined,
             ),
           );
           break;

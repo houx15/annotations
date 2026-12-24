@@ -123,18 +123,18 @@ function folder(root) {
   scan(root, 0);
   return { files: files.sort((a, b) => b.mtime - a.mtime), limited };
 }
-function events(file, res, verify) {
+function events(file, res, verify, root) {
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
     "Cache-Control": "no-cache",
   });
   res.write(": ready\n\n");
   const timers = {};
-  const watcher = fs.watch(path.dirname(file), (_, name) => {
+  function notify(target, name) {
     const event =
-      name === path.basename(file)
+      target === file && name === path.basename(file)
         ? "doc-changed"
-        : name === path.basename(side(file))
+        : name === path.basename(side(target))
           ? "sidecar-changed"
           : null;
     if (!event) return;
@@ -148,12 +148,20 @@ function events(file, res, verify) {
         res.end();
       }
     }, 300);
-  });
-  watcher.on("error", () => res.end());
+  }
+  // A linked result sees waits on the original and writes on the result.
+  const watchers = [];
   res.on("close", () => {
-    watcher.close();
+    for (const watcher of watchers) watcher.close();
     Object.values(timers).forEach(clearTimeout);
   });
+  for (const target of new Set([file, root])) {
+    const watcher = fs.watch(path.dirname(target), (_, name) =>
+      notify(target, name),
+    );
+    watcher.on("error", () => res.end());
+    watchers.push(watcher);
+  }
 }
 async function body(req) {
   let s = "";
@@ -286,7 +294,7 @@ export function serve(
       };
       verify();
       typeOf(file);
-      if (url === "/events") return events(file, res, verify);
+      if (url === "/events") return events(file, res, verify, root);
       if (url === "/doc" && typeOf(file) === "html") {
         const source = fs.readFileSync(file, "utf8");
         // The sandbox receives the report and embedded assets, never the key.
@@ -300,6 +308,7 @@ export function serve(
               ...data,
               document: path.basename(file),
               parent: parent ?? null,
+              rootWatch: parent ? read(root).watch : null,
               commentsOnly,
               serverTime: Date.now(),
               items: data.items

@@ -15,6 +15,7 @@ import {
   register,
   taskRequest,
   readyTasks,
+  followReader,
 } from "../../annotations/reader/control.mjs";
 import { assetRoots, resources } from "../../annotations/reader/assets.mjs";
 import { serve } from "../../annotations/reader/server.mjs";
@@ -356,3 +357,41 @@ test("A wait without flags uses a unique local owner and refuses ambiguity", asy
     fs.readdirSync = original;
   }
 });
+
+test(
+  "following the Reader and passive state refreshes leave idle expiry intact",
+  { timeout: 4000 },
+  async (t) => {
+    const { address, server, request, headers } = await gated(t, 600, {
+      poll: async () => undefined,
+    });
+    const alive = followReader(address, "sample.md");
+    const closed = once(server, "close");
+    assert.equal(await alive(), true);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    assert.equal(
+      (
+        await request("/state", {
+          headers: { ...headers, "x-annotations-passive": "1" },
+        })
+      ).status,
+      200,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 420));
+    assert.equal(server.listening, false);
+    await closed;
+    assert.equal(await alive(), false);
+    const file = temp(t) + "/test.md";
+    fs.writeFileSync(file, "Example");
+    const { stdout } = await cli(
+      "wait",
+      file,
+      "--follow",
+      "--host",
+      address.host,
+      "--port",
+      String(address.port),
+    );
+    assert.deepEqual(JSON.parse(stdout), { closed: true });
+  },
+);

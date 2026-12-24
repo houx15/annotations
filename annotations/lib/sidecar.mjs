@@ -139,6 +139,7 @@ export async function transaction(
     const result = update(data, source, doc, diskSource, (fn) =>
       commits.push(fn),
     );
+    if (data.writing && !writing(data)) delete data.writing;
     if (!readOnly && JSON.stringify(data) !== before)
       atomic(side(file), JSON.stringify(data, null, 2) + "\n");
     for (const commit of commits) commit();
@@ -215,33 +216,40 @@ export function change(
   }
   return item;
 }
-export function list(file, all = false, verify) {
+export function list(file, all = false, verify, writer) {
   return transaction(
     file,
-    (data, source, doc) => ({
-      document: file,
-      type: data.documentType,
-      items: data.items
-        .filter((i) => !i.deleted && (all || i.status === "open"))
-        .map((item) => {
-          const { quote, section, start, end, state } = item.anchor;
-          const { plain } = doc();
-          return {
-            ...item,
-            quote,
-            section,
-            paragraph:
-              state === "orphaned"
-                ? ""
-                : plain.slice(
-                    plain.lastIndexOf("\n", start - 1) + 1,
-                    plain.indexOf("\n", end) < 0
-                      ? plain.length
-                      : plain.indexOf("\n", end),
-                  ),
-          };
-        }),
-    }),
+    (data, source, doc) => {
+      if (writer) {
+        if (writing(data)) return { busy: true };
+        const ids = data.items.filter(openQuestion).map((i) => i.id);
+        if (ids.length) data.writing = { agent: writer, heartbeat: now(), ids };
+      }
+      return {
+        document: file,
+        type: data.documentType,
+        items: data.items
+          .filter((i) => !i.deleted && (all || i.status === "open"))
+          .map((item) => {
+            const { quote, section, start, end, state } = item.anchor;
+            const { plain } = doc();
+            return {
+              ...item,
+              quote,
+              section,
+              paragraph:
+                state === "orphaned"
+                  ? ""
+                  : plain.slice(
+                      plain.lastIndexOf("\n", start - 1) + 1,
+                      plain.indexOf("\n", end) < 0
+                        ? plain.length
+                        : plain.indexOf("\n", end),
+                    ),
+            };
+          }),
+      };
+    },
     { verify },
   );
 }
@@ -323,7 +331,21 @@ export function stats(data) {
     }
   return counts;
 }
-export async function wait(file, agent, seconds, ready) {
+const openQuestion = (i) =>
+  !i.deleted && i.kind === "question" && i.status === "open";
+function recent(mark) {
+  const age = Date.now() - Date.parse(mark?.heartbeat);
+  return age >= 0 && age < 25000;
+}
+function writing(data) {
+  return (
+    recent(data.writing) &&
+    Array.isArray(data.writing.ids) &&
+    data.items.some((i) => openQuestion(i) && data.writing.ids.includes(i.id))
+  );
+}
+
+export async function wait(file, agent, seconds, ready, alive) {
   const { documents } = await import("../reader/results.mjs");
   const until = Date.now() + seconds * 1000;
   let heartbeat = 0,
@@ -336,9 +358,14 @@ export async function wait(file, agent, seconds, ready) {
   try {
     while (!stopped && Date.now() < until) {
       if (Date.now() - heartbeat >= 10000) {
-        await transaction(file, (d) => {
+        if (alive && !(await alive())) return { closed: true };
+        const acquired = await transaction(file, (d) => {
+          if (writing(d) || (recent(d.watch) && d.watch.pid !== process.pid))
+            return false;
           d.watch = { agent, heartbeat: now(), pid: process.pid };
+          return true;
         });
+        if (!acquired) return { busy: true };
         heartbeat = Date.now();
       }
       for (const { file: target, items, verify } of documents(file)) {
@@ -351,20 +378,21 @@ export async function wait(file, agent, seconds, ready) {
         );
         if (ready && ids.length) {
           const tasks = await ready(target, ids);
-          if (tasks.length)
-            return { ...(await list(target, false, verify)), ready: tasks };
+          if (tasks.length) {
+            const batch = await list(target, false, verify, agent);
+            return batch.busy ? batch : { ...batch, ready: tasks };
+          }
         }
         if (
           items.some(
             (i) =>
-              !i.deleted &&
-              i.status === "open" &&
+              openQuestion(i) &&
               Date.now() - Date.parse(i.thread.at(-1).at) >= 2000,
           )
         )
-          return await list(target, false, verify);
+          return await list(target, false, verify, agent);
       }
-      await delay(100);
+      await delay(250);
     }
     return { timeout: true };
   } finally {

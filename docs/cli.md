@@ -68,9 +68,9 @@ Use --help or --version with any command. <file> also accepts a sidecar path.
 ## wait
 
 ```text
-Usage: annotations wait <file> [--agent NAME] [--timeout S] [--host IP] [--port N]
+Usage: annotations wait <file> [--agent NAME] [--follow] [--timeout S] [--host IP] [--port N]
 Wait for an open question, then print list JSON or {"timeout":true}.
-Agent defaults to Agent. Timeout is in seconds (default 900). Questions settle for 2 seconds. Includes linked results at every depth. Use the returned document. Approved or retried tasks wake wait on the matching listener. Without an address, wait checks for a unique active owner.
+Agent defaults to Agent. --follow waits until the specified Reader closes (closed: true). A second watcher gets busy: true. --timeout limits seconds (default 7200 without --follow). Questions settle for 2 seconds. Includes linked results at every depth. Use the returned document. Approved or retried tasks wake wait on the matching listener. Without an address, wait checks for a unique active owner.
 Use --help or --version with any command. <file> also accepts a sidecar path.
 ```
 

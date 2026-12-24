@@ -131,7 +131,9 @@ export function guard(
         );
       return deny();
     }
-    reset();
+    // Background refreshes caused by wait heartbeats are not user activity.
+    if (url !== "/state" || req.headers["x-annotations-passive"] !== "1")
+      reset();
     return true;
   };
 }

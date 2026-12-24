@@ -36,7 +36,9 @@ See the [JSON Schema](sidecar.schema.json). A new in-memory record for `report.m
 
 - The document hash becomes a SHA-256 digest when refreshed. Counters allocate separate question, highlight and edit IDs. A highlight converted to a question keeps its previous ID in `formerId`.
 - Questions move from `open` to `answered` or `resolved`. Messages carry ISO timestamps. Suggestions have their own pending, accepted or rejected state. An edit records source text before and after, its position and the resulting digest.
-- A watcher records its PID, agent and heartbeat every ten seconds. Deleted items retain a millisecond timestamp for a short undo window. A later transaction prunes them after ten seconds.
+- A watcher records its PID, agent and heartbeat every ten seconds. A second waiter gets `busy` under the same lock. When a batch is returned, the target sidecar records optional `writing` with its agent, timestamp and open IDs. It clears when those IDs close or expires after 25 seconds, as does a lost heartbeat. These hints grant no authority. The answer transaction still refuses closed IDs. The Reader uses server time plus elapsed browser time. A linked result observes the root heartbeat and its own writing marker. A passive state refresh and a local empty ready query do not reset idle expiry.
+- With `--follow`, wait checks the original control socket on every heartbeat. It ends when that listener goes away. Without it, the default timeout is two hours.
+- Deleted items retain a millisecond timestamp for a short undo window. A later transaction prunes them after ten seconds.
 - `list` adds context such as the enclosing paragraph to its output. Do not save that projection over the sidecar. The schema documents the format. Runtime reads check version and document type without running a schema validator.
 
 ## Writes and recovery

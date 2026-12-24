@@ -121,3 +121,41 @@ test("answer accepts a JSON batch on stdin without creating an answers file", as
   ]);
   assert.equal(fs.readFileSync(file, "utf8"), "Hello world");
 });
+
+test("one waiter takes existing questions and catches arrivals during an answer", async (t) => {
+  const { file, ask, cli } = setup(t);
+  await ask("First?");
+  const first = cli("wait", "--timeout", "6", "--agent", "First");
+  for (let i = 0; i < 40 && !read(file).watch; i++) await delay(25);
+  assert.equal(read(file).watch.agent, "First");
+  const second = () => cli("wait", "--timeout", "4", "--agent", "Second");
+  assert.deepEqual(await second(), { busy: true });
+  assert.equal(read(file).watch.agent, "First");
+  assert.deepEqual(
+    (await first).items.map((i) => i.id),
+    ["Q1"],
+  );
+  assert.equal(read(file).writing.agent, "First");
+  await ask("Second?");
+  assert.deepEqual(await second(), { busy: true });
+  await answer(file, [{ id: "Q1", text: "One" }], "First");
+  assert.equal(read(file).writing, undefined);
+  const next = await cli("wait", "--timeout", "5", "--agent", "First");
+  assert.deepEqual(
+    next.items.map((i) => i.id),
+    ["Q2"],
+  );
+  await transaction(file, (d) => {
+    d.writing.heartbeat = new Date(Date.now() - 30000).toISOString();
+  });
+  assert.equal((await second()).items[0].id, "Q2");
+  const results = await Promise.all(
+    ["First", "Second"].map((agent) =>
+      answer(file, [{ id: "Q2", text: "Two" }], agent),
+    ),
+  );
+  assert.equal(results.flatMap((r) => r.answered).length, 1);
+  assert.equal(results.flatMap((r) => r.refused).length, 1);
+  assert.equal(read(file).items[1].thread.length, 2);
+  assert.equal(read(file).writing, undefined);
+});

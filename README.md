@@ -4,6 +4,10 @@ Select a passage in a local Markdown or HTML file, ask a question, and see your 
 
 在本地 Markdown 或 HTML 文件中选中文字提问，智能体会在段落旁回答。提问和回答保存在同目录的批注文件中，原文保持不变。[中文使用指南](annotations/README.md)
 
+**Ask your agent to “open report.md for review”.** It sends a private link and waits for questions by default, including when it opens a report it just wrote. Say “link only” or “I only want to read” to skip waiting. The Reader runs locally and has no AI of its own. Your agent answers using your account and quota. Keep that session open. If no agent is answering, the copy button beside the saved status gives you a prompt to paste into a new session on the same computer.
+
+**对智能体说“打开 report.md 让我批注”。** 它会给出私密链接并开始等你提问，写完报告后打开供你批注时也是如此。只想阅读或只要链接时请直接说明。阅读器在本机运行，自身没有 AI。回答来自你自己的智能体，使用你的账号和额度。请保持会话开启。若暂无 AI 回答，复制“已保存”旁的提示词，粘贴到同一台电脑上的新会话中即可继续。
+
 ![An answered question about a 25% increase in Saturday library visits, next to the selected sentence and its source table](docs/images/reader.png)
 
 ## Give this link to your AI
@@ -34,7 +38,7 @@ test -r "$HOME/.agents/skills/annotations/SKILL.md"
 test -r "$HOME/.claude/skills/annotations/SKILL.md"
 ```
 
-Expect the CLI under `~/.local/bin`, version `1.1.0` and usage text. Add the PATH line to your shell profile if needed (for example, `~/.zprofile` for macOS login shells using zsh). The installer copies the runtime, so the checkout is optional after the walkthrough. Restart the agent session to refresh its skills.
+Expect the CLI under `~/.local/bin`, version `1.2.0` and usage text. Add the PATH line to your shell profile if needed (for example, `~/.zprofile` for macOS login shells using zsh). The installer copies the runtime, so the checkout is optional after the walkthrough. Restart the agent session to refresh its skills.
 
 | Agent | Installed under | Try in a new session |
 | --- | --- | --- |
@@ -55,28 +59,32 @@ Try the [sample report](docs/sample.md) on a disposable copy. Run these commands
 demo=$(mktemp -d)
 cp docs/sample.md "$demo/report.md"
 cd "$demo"
-annotations open report.md
+pwd
 ```
+
+In your agent, ask “Open report.md for review” from that folder, or include the full file path. Opening it yourself with `annotations open report.md` starts only the local Reader.
 
 The full URL contains a private key, even on loopback. Keep it out of shared chats, logs and screenshots. Use `annotations open report.md --no-browser` to copy it privately without passing it to a browser launcher.
 
 1. Select **Saturday visits rose by 25%**. Click **Ask**, type “How did we get 25%?” and press Enter.
-2. In your agent, ask it to **answer my annotations on report.md**. Give the full path if it is working elsewhere. The answer should appear in the margin. A follow-up reopens the thread.
+2. Read the answer in the margin. A follow-up reopens the thread. If you started the Reader yourself, use the prompt next to the saved status to bring in your agent.
 3. Try **Highlight** to keep a note. **Edit** changes the document directly. An agent’s proposed wording stays pending until you choose **Accept**.
 4. To share a marked-up copy, run `annotations export report.md`. This writes the original and saves `report.md.pre-export`. Run `annotations clean report.md` to remove the markup before exporting again. Keep the backup and `report.md.annotations.json` together with the document. Pending suggestions appear as comments in Markdown. The Reader hides the exported Markdown markers and keeps the original passages and notes visible in a read-only view. Choose **Clean file** to resume annotating.
 5. Stop the default local Reader with `annotations close --host 127.0.0.1 --port 4871`. Use the actual port if you changed it.
 
 | English request | 中文指令 | Result |
 | --- | --- | --- |
-| Open report.md for review | 打开批注 report.md | Open the Reader or get a local link |
+| Open report.md for review | 打开批注 report.md | Open the Reader and start answering as you annotate |
 | Answer my annotations on report.md | 回答批注 report.md | Answer open questions once |
-| Answer as I go | 边批边答 | Wait for new questions until stopped, idle for 15 minutes or running for an hour |
+| Answer as I go | 边批边答 | Resume answering until stopped or the Reader closes |
 | Export annotations | 导出批注 | Embed threads as CriticMarkup or HTML |
 | Clean exported annotations | 清除导出 | Remove exported markup and keep the sidecar |
 
+Claude Code can wait in the background. Codex may occupy the current turn, and hosts that need repeated model calls to check a shell can use quota while idle. See [agent setup](docs/agents.md). The Reader shows an agent name only for open questions. If a wait or answer stops reporting activity for 25 seconds, the name disappears. A long answer can still arrive.
+
 ## Ask for work in a comment
 
-Write “Compare the two weekends and make a one-page staffing brief” in **Ask** or a follow-up. Have your agent answer annotations once or as you go. It posts a one-line plan before starting. You can ask other questions while it works. A single agent answers between steps or when it finishes. The Reader never starts a model itself.
+Write “Compare the two weekends and make a one-page staffing brief” in **Ask** or a follow-up. Your agent posts a one-line plan before starting. You can ask other questions while it works. A single agent answers between steps or when it finishes. The Reader never starts a model itself.
 
 The agent may research, inspect project material read-only, write a new Markdown file and revise that result when you ask inside its card. It must ask before editing the original or code, running an experiment or spending money. Check the action and cost in the thread and tap **Approve** or **Decline**. If the document, plan or price changes, choose **Review again**. An unanswered follow-up also pauses approval. Once the agent answers a question about an unchanged proposal, you can approve it directly. About 15 minutes without a new step offers **Retry**. A late answer still counts until you retry. For paid work, check whether anything was charged before trying again.
 
@@ -97,7 +105,7 @@ annotations open report.md --host "$ip" --port 4872 --no-browser
 
 Open the **full printed link**, including the fragment, on the phone. Long-press a passage, tap **Ask**, then tap **Notes** for replies. Keep the link out of logs, screenshots and issues. Anyone who can reach the listener and has the link can **read and edit every document opened on that address and port**. Tailscale encrypts the HTTP traffic between peers. Use the IP directly. MagicDNS, proxies and Tailscale IPv6 are unsupported.
 
-Closing a tab leaves the server running. Revoke the links with `annotations close --host "$ip" --port 4872`. The Reader closes after two idle hours, or 24 hours from the last action with an untaken request or a waiting, approved or running task. Authenticated requests, local opens and task commands reset the timer. After reopening, **Send again** puts an expired request and its clarifications in the reply box for you to check and send. `annotations close` without filters stops all your loopback and network Readers and revokes their links.
+Closing a tab leaves the server running. Revoke the links with `annotations close --host "$ip" --port 4872`. The Reader closes after two idle hours, or 24 hours from the last action with an untaken request or a waiting, approved or running task. User requests, local opens and task commands reset the timer. Wait heartbeats do not. After reopening, **Send again** puts an expired request and its clarifications in the reply box for you to check and send. `annotations close` without filters stops all your loopback and network Readers and revokes their links.
 
 ## Privacy and network access
 
@@ -125,7 +133,7 @@ The first document result creates a local signing key in `~/.local/share/annotat
 
 ## Upgrade and rollback
 
-**Upgrade.** Finish any active reading sessions first. A running Reader keeps its old code until the listener stops, even if you refresh the tab. `annotations close` revokes all your Reader links. It leaves independent `annotations wait` processes running. Ask your agent to stop continuous answering separately if needed.
+**Upgrade.** Finish any active reading sessions first. A running Reader keeps its old code until the listener stops, even if you refresh the tab. `annotations close` revokes all your Reader links. A wait using `--follow` ends with its Reader. Stop any independent waits separately.
 
 From a clean checkout on `main`, run the commands below. For a ZIP install, extract the new ZIP in a fresh directory and skip the Git command.
 

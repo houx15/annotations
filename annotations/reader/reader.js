@@ -138,7 +138,7 @@ function toast(message, undo) {
   box.hidden = false;
   toastTimer = setTimeout(() => (box.hidden = true), 10000);
 }
-async function api(endpoint, payload) {
+async function api(endpoint, payload, passive) {
   const res = await request(
     endpoint + query + (payload ? "" : "&digest=" + (data.documentHash || "")),
     payload
@@ -147,7 +147,9 @@ async function api(endpoint, payload) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         }
-      : {},
+      : passive
+        ? { headers: { "X-Annotations-Passive": "1" } }
+        : {},
   );
   if (!res.ok) throw Error(await res.text());
   return res.json();
@@ -940,12 +942,74 @@ function cards() {
   margin.dataset.empty = t("No matching notes", "暂无符合条件的批注");
   layout();
 }
+let receivedAt;
+const watchText = el("span");
+watchText.setAttribute("role", "status");
+const copyAgent = button(null, async () => {
+  // Quote shell metacharacters even if the user runs the embedded command.
+  const path = /^[a-zA-Z0-9_./ -]+$/.test(rootFile)
+    ? JSON.stringify(rootFile)
+    : "'" + rootFile.replaceAll("'", "'\\''") + "'";
+  const host = location.hostname.replace(/^\[|\]$/g, "");
+  const wait = `annotations wait ${path} --follow --host ${host} --port ${location.port || 80}`;
+  const prompt = annotationOnly()
+    ? t(
+        `Use the annotations skill, starting with ${wait}, to answer open and future questions only in this comments-only Reader.`,
+        `请使用 annotations 技能，先运行 ${wait}，在此仅批注阅读器中只回答已有和后续问题。`,
+      )
+    : t(
+        `Use the annotations skill, starting with ${wait}, to answer open questions and keep answering as I annotate.`,
+        `请使用 annotations 技能，先运行 ${wait}，回答待回答的批注并继续边批边答。`,
+      );
+  if (navigator.clipboard) await navigator.clipboard.writeText(prompt);
+  else {
+    // HTTP on a private network may lack the async clipboard API.
+    const input = el("textarea");
+    input.value = prompt;
+    input.style.position = "fixed";
+    document.body.append(input);
+    try {
+      input.select();
+      if (!document.execCommand("copy"))
+        throw Error(t("Copy failed", "复制失败"));
+    } finally {
+      input.remove();
+      copyAgent.focus();
+    }
+  }
+  toast(t("Prompt copied", "已复制提示词"));
+});
+copyAgent.id = "copy-agent";
+copyAgent.title = t("Copy prompt for your AI agent", "复制给智能体的提示词");
+copyAgent.setAttribute("aria-label", copyAgent.title);
+copyAgent.append($("icon-copy") ? icon("copy") : t("Copy", "复制"));
+$("watch").append(icon("bot"), watchText, copyAgent);
 function watch() {
-  const w = data.watch;
-  $("watch").hidden = !w || Date.now() - Date.parse(w.heartbeat) > 30000;
-  if (w)
-    $("watch").textContent =
-      w.agent + t(" is answering as you go", " 正在实时回答");
+  const box = $("watch");
+  box.hidden = !data.items?.some(
+    (i) => i.kind === "question" && i.status === "open",
+  );
+  if (box.hidden) return;
+  const time = data.serverTime + Date.now() - receivedAt;
+  const live = (mark) => {
+    const age = time - Date.parse(mark?.heartbeat);
+    return age >= 0 && age < 25000;
+  };
+  const waiting = [data.watch, data.rootWatch].find(live);
+  const writer =
+    live(data.writing) &&
+    Array.isArray(data.writing.ids) &&
+    data.items.some(
+      (i) => i.status === "open" && data.writing.ids.includes(i.id),
+    );
+  const message = writer
+    ? data.writing.agent + t(" is writing", " 正在回答")
+    : waiting
+      ? waiting.agent + t(" is waiting", " 正在等待批注")
+      : t("Saved · No AI answering yet", "已保存，暂无 AI 回答");
+  copyAgent.hidden = writer || !!waiting;
+  box.classList.toggle("offline", !copyAgent.hidden);
+  if (watchText.textContent !== message) watchText.textContent = message;
 }
 async function loadImage(image, url) {
   try {
@@ -959,9 +1023,9 @@ async function loadImage(image, url) {
   }
 }
 
-async function load() {
+async function load(passive = false) {
   const n = ++seq,
-    next = await api("/state");
+    next = await api("/state", null, passive);
   if (n !== seq) return;
   if (next.files) {
     $("remote").parentElement.hidden = true;
@@ -1010,7 +1074,8 @@ async function load() {
     report = await response.text();
     if (n !== seq) return;
   }
-  data = { ...data, export: null, ...next };
+  receivedAt = Date.now();
+  data = { ...data, export: null, writing: null, ...next };
   if (data.parent) {
     $("name").textContent = document.title = data.document;
     $("path").textContent =
@@ -1239,11 +1304,11 @@ if (file && !restoring) {
       refresh();
     }
   });
-  const refresh = () =>
-    load().catch((e) => {
+  const refresh = (passive = false) =>
+    load(passive).catch((e) => {
       if ($("toast")) toast(e.message);
     });
-  networkEvents(refresh);
+  networkEvents(() => refresh(true));
   refresh();
   const watchTimer = setInterval(() => {
     if ($("watch")) watch();

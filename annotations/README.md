@@ -4,6 +4,10 @@ Read local Markdown and self-contained HTML in a desktop browser. Select text to
 
 在桌面浏览器中阅读本地 Markdown 和独立 HTML 文件。选中文字即可提问、高亮或修改原文。智能体的回复会出现在段落旁。阅读器无需 API 密钥、注册账号或安装 npm 包。
 
+Ask your agent to open a report for review. It waits for questions by default. The local Reader has no AI of its own. Answers use your agent account and quota. Ask for just the link or read-only viewing to skip waiting.
+
+对智能体说“打开 report.md 让我批注”，它就会发来链接并开始边批边答。只要链接或只想阅读时请直接说明。阅读器在本机运行，自身没有 AI。回答来自你自己的智能体，使用你的账号和额度。
+
 ## Install · 安装
 
 Use Node 18+ on macOS or Linux and a current desktop Chrome. From this directory run the following commands. Restart existing agent sessions to refresh skill discovery.
@@ -26,9 +30,9 @@ Even on loopback, the full link grants read and write access to this listener’
 
 ## Ask for work · 在批注里交代工作
 
-Write a request in a comment or follow-up. Ask your agent to answer annotations. It posts a plan first, then shows the current step. Tap a result to read and annotate it, or return to the original passage. See the [full English guide](../README.md#ask-for-work-in-a-comment).
+Write a request in a comment or follow-up. Your agent posts a plan first, then shows the current step. Tap a result to read and annotate it, or return to the original passage. See the [full English guide](../README.md#ask-for-work-in-a-comment).
 
-在提问或追问中直接写“请比较两周客流，整理成一页值班建议”，再让智能体“回答批注”或“边批边答”。阅读器不会自行启动智能体。智能体先说计划，再显示当前步骤。你可以继续提问，只有一个智能体时，它会在步骤之间或完成后回答。
+在提问或追问中直接写“请比较两周客流，整理成一页值班建议”。阅读器不会自行启动智能体。智能体先说计划，再显示当前步骤。你可以继续提问，只有一个智能体时，它会在步骤之间或完成后回答。
 
 智能体可以免费调研、只读查看项目代码和数据、写新文档。通过成果卡片打开文档后，可以直接请智能体修改这份成果。项目范围是原文所在的 Git 仓库，没有仓库就用原文目录，跳过凭据、隐藏文件和目录、通向外部的链接。改原文、改代码、跑实验或花钱前，先在对话中核对动作和费用，再点**同意**或**不做**。原文、方案或费用有变时，点**重新确认**。追问还没答复时也会暂停确认。答复后，方案、费用和原文都没变就能直接点**同意**。约 15 分钟没有新步骤时会显示**没有动静**。点**重试**前仍可接收迟到的结果。涉及费用时先核对有无扣款。
 
@@ -56,7 +60,7 @@ Treat the full printed URL as a private key. Send it only to the intended reader
 
 The listener stops after two hours without an authenticated request or local open. Closing the tab alone leaves it running. Run `annotations close` to stop all your listeners and revoke their links. Add `--host "$(tailscale ip -4)" --port 4871` to target one. Use the original printed IP URL including its fragment to connect another device. MagicDNS names, Tailscale IPv6, Serve HTTPS and Funnel are unsupported. WireGuard encrypts HTTP over the tailnet.
 
-闲置两小时后自动关闭。有请求尚未接手，或有任务待确认、已同意或进行中时，延长至最后一次操作后 24 小时。已认证的请求、本机打开操作和任务命令都会重新计时。重新打开后，点**重新发送**会把过期请求和补充说明填入追问框，核对后再发送。关闭标签页不会立即停服。执行 `annotations close` 停止本机和网络监听并使原链接失效，可加 `--host "$(tailscale ip -4)" --port 4871` 指定一个监听服务。在其他设备上须用最初打印的完整 IP 链接（含网址片段）。不支持 MagicDNS 主机名、Tailscale IPv6、Serve HTTPS 或 Funnel。尾网内的 HTTP 由 WireGuard 加密。
+闲置两小时后自动关闭。有请求尚未接手，或有任务待确认、已同意或进行中时，延长至最后一次操作后 24 小时。用户请求、本机打开操作和任务命令都会重新计时。等待批注的心跳不会重置计时。重新打开后，点**重新发送**会把过期请求和补充说明填入追问框，核对后再发送。关闭标签页不会立即停服。执行 `annotations close` 停止本机和网络监听并使原链接失效，可加 `--host "$(tailscale ip -4)" --port 4871` 指定一个监听服务。在其他设备上须用最初打印的完整 IP 链接（含网址片段）。不支持 MagicDNS 主机名、Tailscale IPv6、Serve HTTPS 或 Funnel。尾网内的 HTTP 由 WireGuard 加密。
 
 `--host <ip>` overrides `ANNOTATIONS_HOST` for opening a report. An unset or empty variable defaults to 127.0.0.1. Set it only when you want all opens in that environment to use that address. The Reader checks the local interface and `tailscale ip -4` (including the macOS app CLI). Other specific interface IPs require `--allow-unsafe-host` and may transmit the key and documents in cleartext outside the tailnet. Wildcards and hostnames are refused. `--remote` controls external HTTPS assets only.
 
@@ -65,12 +69,12 @@ The listener stops after two hours without an authenticated request or local ope
 ## Review · 阅读与批注
 
 1. Open a file or folder. Select a passage and choose **Ask**. Enter sends and Shift+Enter adds a line. Esc keeps an unsent draft in this tab. Highlight saves immediately. Choose a colour or add a note. Use **Aa** to change language or turn shortcuts A, H and E off.
-2. In Codex (`$annotations`) or Claude Code (`/annotations`), say “answer my annotations on report.md”. In OpenCode or Antigravity CLI, say “use the annotations skill to answer my annotations on report.md”. If needed, ask the agent to read `~/.agents/skills/annotations/SKILL.md` directly. Ask a follow-up in a card. Say “answer as I go” for continuous answers. The Reader runs locally. The answering agent uses its own provider and permissions.
+2. Keep the agent session open. If you opened the Reader yourself or your agent stopped, use the copy button beside the saved status and paste the prompt into a fresh agent session on the same computer. Claude Code can wait in the background. Codex may occupy the turn and use quota for polling.
 3. Keep `report.md.annotations.json` beside the document. Questions and answers change only this file. **Edit**, **Accept** and **Revert** write the document. Markdown edits replace whole source blocks. HTML edits require a unique text match. Keep figures, scripts, styles and fonts in the document’s directory or its subfolders. HTML runs in an isolated frame. HTTPS assets are blocked by default. The notice above the document lists blocked hosts. Choose **Allow for this file** only if you trust the report to contact external sites and load scripts. The browser remembers the file path on this Reader port. Uncheck **Aa → Allow HTTPS assets for this report** to revoke access. For a single link, use `annotations open --remote report.html` without changing the saved choice. Markdown supports relative images and a limited set of attribute-free tags including `br`, `details` and `summary`.
 4. On a phone, confirm before exporting. **Export to file** writes a `.pre-export` backup and embeds threads. The Reader shows exported Markdown without the added markers in a read-only view. **Clean file** removes the markers from the file and resumes annotation. Clean before the next export. If the markup itself has been edited, inspect the backup before manual recovery.
 
 1. 打开文件或文件夹。选中文字，点击**提问**。回车发送，Shift+回车换行。Esc 会在当前标签页保留草稿。点击**高亮**立即保存，也可以换颜色或添加笔记。点击 **Aa** 切换语言或关闭 A、H、E 快捷键。
-2. 在智能体中说“使用 annotations 技能回答批注 report.md”。若未发现技能，请让智能体直接读取 `~/.agents/skills/annotations/SKILL.md`。可在卡片中追问，也可以说“边批边答”持续获取回复。阅读器在本机运行，回答问题的智能体使用自己的服务和权限。
+2. 保持智能体会话开启。如果自行打开了阅读器，或智能体已停止回答，复制“已保存”旁的提示词，粘贴到同一台电脑上的新会话。Claude Code 可在后台等待。Codex 可能占用当前对话，轮询也可能消耗额度。等待或作答状态超过 25 秒未更新就会消失，耗时较长的回答仍可送达。
 3. 将 `report.md.annotations.json` 与原文放在一起。提问和回答只更新批注文件。**编辑**、**接受**和**还原**会修改原文。Markdown 编辑整段源码，HTML 要求所选文字唯一。请将图片、脚本、样式和字体放在文档目录或其子目录。HTML 在隔离环境中运行。默认拦截 HTTPS 资源，文档上方会显示被拦截的域名。只有在信任报告可以访问外部网站并加载脚本时，才点击**允许此文件加载**。浏览器会按阅读器端口和文件路径记住选择。在 **Aa** 中取消勾选“允许此报告加载 HTTPS 资源”即可撤销。使用 `annotations open --remote report.html` 可生成允许加载的链接，不改变已保存的选择。Markdown 支持相对路径图片和不带属性的 `br`、`details`、`summary` 等标签。
 4. 手机上导出时需要确认。**导出到文件**会先保存 `.pre-export` 备份，再写入批注。导出后，阅读器以只读方式显示 Markdown 原文和批注，隐藏导出标记。点击**清除导出**可移除文件中的标记并继续批注。如果导出标记本身已被修改，请检查备份后手动恢复。
 
@@ -79,7 +83,7 @@ annotations open .
 annotations list report.md --json --all
 annotations stats report.md
 annotations answer report.md answers.json --agent Codex
-annotations wait report.md --agent Codex --timeout 900
+annotations wait report.md --follow --agent Codex --host 127.0.0.1 --port 4871
 annotations export report.md
 annotations clean report.md
 ```

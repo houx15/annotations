@@ -99,12 +99,37 @@ small,
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-#watch {
+#watch:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
   background: #e0ebe3;
   color: #3d6456;
   font-size: 12px;
   border-radius: 20px;
-  padding: 6px 10px;
+  padding: 0 10px;
+  height: 34px;
+}
+#watch.offline {
+  color: #52636c;
+  background: #eff2f3;
+}
+#watch span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#watch .icon {
+  flex: none;
+}
+#copy-agent {
+  padding: 8px;
+  margin-right: -6px;
+}
+#copy-agent:hover {
+  background: #dce5e8;
 }
 details {
   position: relative;

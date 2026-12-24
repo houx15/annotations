@@ -72,6 +72,19 @@ export async function taskRequest(address, payload) {
   return JSON.parse(result);
 }
 
+// An empty ready query is passive, including on v1.1 Readers. Pin this
+// listener so a replacement on the same port cannot inherit a wait.
+export function followReader(address, file) {
+  const socket = socketName(address);
+  const inode = () => fs.statSync(socket, { throwIfNoEntry: false })?.ino;
+  const initial = inode();
+  return async () =>
+    initial !== undefined &&
+    inode() === initial &&
+    (await request(socket, "/ready", JSON.stringify({ file, ids: [] }))) !==
+      null;
+}
+
 // Match live jobs, never trust a listener address supplied by a sidecar.
 export async function readyTasks(address, file, ids) {
   const dir = directory();

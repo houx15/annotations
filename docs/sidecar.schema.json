@@ -32,6 +32,15 @@
         "pid": { "type": "integer" }
       }
     },
+    "writing": {
+      "type": "object",
+      "required": ["agent", "heartbeat", "ids"],
+      "properties": {
+        "agent": { "type": "string" },
+        "heartbeat": { "$ref": "#/$defs/time" },
+        "ids": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "items": { "type": "array", "items": { "$ref": "#/$defs/item" } },
     "export": {
       "type": "object",
