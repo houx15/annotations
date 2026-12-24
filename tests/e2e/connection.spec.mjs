@@ -145,7 +145,7 @@ test("A minute offline preserves a scrolled draft and retry sends it once", asyn
   expect(await page.evaluate(() => scrollY)).toBe(y);
   expect(
     await page.evaluate(
-      () => !!sessionStorage.getItem("annotations.reader.key"),
+      () => !!sessionStorage.getItem("annotations.reader.keys"),
     ),
   ).toBe(true);
   expect(events.length).toBeGreaterThan(1);
@@ -263,7 +263,9 @@ test("An expired key keeps the open page and stops retries", async ({
   await expect(box).toHaveValue("Do we have counts for");
   expect(await page.evaluate(() => scrollY)).toBe(top);
   expect(
-    await page.evaluate(() => sessionStorage.getItem("annotations.reader.key")),
+    await page.evaluate(() =>
+      sessionStorage.getItem("annotations.reader.keys"),
+    ),
   ).toBeNull();
   await expect(page.locator("#ended")).toHaveCount(0);
   await expect(page.locator("#Q1")).toContainText("25% increase");

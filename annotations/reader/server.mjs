@@ -305,14 +305,6 @@ export function serve(
         follows.delete(doc);
         continue;
       }
-      if (
-        info.pid === process.pid &&
-        nowMs - info.at > 250 &&
-        !fileHasWaiter(doc)
-      ) {
-        follows.delete(doc);
-        continue;
-      }
       if (resolveOpened(doc)) return true;
       follows.delete(doc);
     }
@@ -353,10 +345,7 @@ export function serve(
       if (!allowedRequest(address, req.headers, asset)) return deny();
       if (!(await authorize(req, res, url, send, deny))) return;
       if (url === "/activity") return send("", "text/plain", 204);
-      if (asset)
-        return assets.serve(url, res, send, deny, (owners) =>
-          authorize.allows(req, owners),
-        );
+      if (asset) return assets.serve(url, res, send, deny);
       const input = searchParams.get("file");
       if (url === "/client") {
         if (input !== null) {
@@ -369,7 +358,6 @@ export function serve(
       const opened = resolveOpened(input);
       if (!opened || !authorize.allows(req, opened.owners)) return deny();
       let { file } = opened;
-      const { owners } = opened;
       if (dirs.has(file) && url === "/events")
         return send("", "text/event-stream", 204);
       if (dirs.has(file) && url === "/state") return json(folder(file));
@@ -427,7 +415,7 @@ export function serve(
                 ? {}
                 : {
                     source,
-                    assetRoot: assets.base(file, doc().html, owners),
+                    assetRoot: assets.base(file, doc().html),
                     plain: doc().plain,
                     tags:
                       data.documentType === "html"

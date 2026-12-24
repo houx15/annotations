@@ -115,31 +115,22 @@ function safeAsset(root, file) {
 export function assetRoots() {
   const roots = new Map(),
     ids = new Map();
-  function base(file, html, owners = []) {
+  function base(file, html) {
     if (!ids.has(file)) {
       const id = randomUUID();
       ids.set(file, id);
     }
-    const id = ids.get(file);
     const root = path.dirname(file);
-    const ownerSet = roots.get(id)?.owners ?? new Set();
-    for (const owner of owners) ownerSet.add(owner);
-    roots.set(id, {
+    roots.set(ids.get(file), {
       root,
       allowed: resources(file, html).files,
-      owners: ownerSet,
     });
-    return "/asset/" + id + "/";
+    return "/asset/" + ids.get(file) + "/";
   }
-  function serve(url, res, send, deny, permit) {
+  function serve(url, res, send, deny) {
     const [, , id, ...parts] = decodeURIComponent(url).split("/");
     const entry = roots.get(id);
-    if (
-      !entry ||
-      (permit && !permit(entry.owners)) ||
-      parts.some((p) => !p || p.startsWith("."))
-    )
-      return deny();
+    if (!entry || parts.some((p) => !p || p.startsWith("."))) return deny();
     const { root, allowed } = entry;
     const real = path.resolve(root, ...parts);
     if (!allowed.has(real) || !safeAsset(root, real)) return deny();

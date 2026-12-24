@@ -5,7 +5,7 @@ import http from "node:http";
 import net from "node:net";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { revokeKeys, savedEndpoints } from "./keys.mjs";
+import { revokeKeys, savedKeys } from "./keys.mjs";
 
 function directoryInfo() {
   const dir =
@@ -197,71 +197,58 @@ export async function readyTasks(address, file, ids) {
 }
 
 export async function closeReaders(host, port) {
-  const known = savedEndpoints(host, port);
+  const targets = new Map(),
+    failed = [];
   let count = 0,
-    socketError,
-    revokeError = "";
-  const closedNames = new Set();
-
-  const tryClose = async (sockPath, addr, name) => {
-    const res = await requestMeta(sockPath, "/close", "", addr);
-    if (!res) return false;
-    if (res.notice) revokeError ||= res.notice;
-    if (name) closedNames.add(name);
-    count++;
-    return true;
+    notice = "";
+  const add = (h, p) => {
+    if ((!host || h === host) && (!port || p === port))
+      targets.set(p + "-" + h, { host: h, port: p });
   };
-
   try {
-    const { dir, existed } = directoryInfo();
-    if (host && port) {
-      await tryClose(
-        dir + "/" + port + "-" + host + ".sock",
-        { host, port },
-        port + "-" + host + ".sock",
-      );
-    } else {
-      const match = (name) =>
-        name.endsWith(".sock") &&
-        (!port || name.startsWith(port + "-")) &&
-        (!host || name.endsWith("-" + host + ".sock"));
-      for (const ep of known) {
-        const name = ep.port + "-" + ep.host + ".sock";
-        await tryClose(dir + "/" + name, ep, name);
+    const { dir } = directoryInfo();
+    if (host && port) add(host, port);
+    else {
+      try {
+        for (const saved of savedKeys(host, port)) add(saved.host, saved.port);
+      } catch {
+        /* revokeKeys reports an unusable key folder below. */
       }
-      if (!existed) await delay(500);
-      let sockets = fs
-        .readdirSync(dir)
-        .filter((name) => match(name) && !closedNames.has(name));
-      if (!sockets.length && !count) {
-        if (port) {
-          const name = port + "-127.0.0.1.sock";
-          await tryClose(dir + "/" + name, { host: "127.0.0.1", port }, name);
-        } else {
-          await delay(500);
-          sockets = fs
-            .readdirSync(dir)
-            .filter((name) => match(name) && !closedNames.has(name));
-        }
+      // Give running Readers time to recreate a deleted socket.
+      await delay(500);
+      for (const name of fs.readdirSync(dir)) {
+        const m = name.match(/^(\d+)-(.+)\.sock$/);
+        if (m) add(m[2], Number(m[1]));
       }
-      for (const name of sockets)
-        await tryClose(dir + "/" + name, undefined, name);
+    }
+    for (const [name, address] of targets) {
+      try {
+        const reply = await requestMeta(
+          socketName(address),
+          "/close",
+          "",
+          address,
+        );
+        if (!reply) continue;
+        count++;
+        notice ||= reply.notice;
+      } catch (error) {
+        failed.push(name + ": " + error.message);
+      }
     }
   } catch (error) {
-    socketError = error;
+    failed.push(error.message);
   }
-
   try {
     revokeKeys(host, port);
   } catch (error) {
-    revokeError ||= error.message;
+    notice ||= error.message;
   }
-
-  if (socketError)
+  if (notice) console.error(notice);
+  if (failed.length)
     throw Error(
-      socketError.message + "; cannot check or stop running Readers.",
+      `Closed ${count}. Cannot check or stop other Readers (${failed.join(", ")}). / 已关闭 ${count} 个，无法检查或停止其他阅读器。`,
     );
-  if (revokeError) console.error(revokeError);
   return count;
 }
 
@@ -330,9 +317,7 @@ export function listenControl(
         try {
           await revoke?.();
         } catch (error) {
-          warning =
-            error?.message ||
-            "Could not delete saved Reader keys; check permissions on the state folder.";
+          warning = error.message;
         }
         if (warning)
           res.setHeader("X-Annotations-Notice", encodeURIComponent(warning));

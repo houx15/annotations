@@ -704,11 +704,10 @@ test(
     assert.equal(fs.readFileSync(keyFile, "utf8").includes(file), false);
 
     // Unsafe non-tailnet, non-loopback addresses never persist keys to disk.
-    const { documentKey, resolveKey } =
-      await import("../../annotations/reader/keys.mjs");
+    const { resolveKey } = await import("../../annotations/reader/keys.mjs");
     const unsafeAddr = readerAddress("192.0.2.10", testPort, true);
-    const u1 = await documentKey(unsafeAddr, false, file);
-    const u2 = await documentKey(unsafeAddr, false, file);
+    const u1 = resolveKey(unsafeAddr, false, file).key;
+    const u2 = resolveKey(unsafeAddr, false, file).key;
     assert.notEqual(u1, u2);
     assert.equal(
       fs.readdirSync(keyDir).some((n) => n.includes("192.0.2.10")),
@@ -717,12 +716,11 @@ test(
 
     // World/group-readable key file is not used and falls back to memory without leaking keys.
     fs.chmodSync(keyFile, 0o644);
-    const fallbackRes = await resolveKey(
+    const fallbackRes = resolveKey(
       readerAddress("127.0.0.1", testPort),
       false,
       file,
     );
-    assert.equal(fallbackRes.saved, false);
     assert.notEqual(fallbackRes.key, oldKey);
     assert.match(fallbackRes.warning, /0600/);
     assert.equal(fallbackRes.warning.includes(oldKey.slice(0, 6)), false);
@@ -1016,12 +1014,11 @@ test(
     const otherPort = await freePort();
     const file = dir + "/report.md";
     fs.writeFileSync(file, "# Report\n\nPer-file key storage.");
-    const { documentKey, revokeKeys } =
+    const { resolveKey, revokeKeys } =
       await import("../../annotations/reader/keys.mjs");
     const a1 = readerAddress("127.0.0.1", testPort);
     const a2 = readerAddress("127.0.0.1", otherPort);
-    const first = await Promise.resolve(documentKey(a1, false, file));
-    const keyValue = typeof first === "string" ? first : first.key;
+    const keyValue = resolveKey(a1, false, file).key;
     const keyDir = dir + "/.local/share/annotations/reader-keys";
     const dirStat = fs.lstatSync(keyDir);
     assert.equal(dirStat.isDirectory(), true);
@@ -1037,10 +1034,9 @@ test(
     );
 
     // Pause an unrelated open while revoking a1's key; a1's key must never come back.
-    await Promise.resolve(revokeKeys("127.0.0.1", testPort));
-    await Promise.resolve(documentKey(a2, false, file));
-    const reopened = await Promise.resolve(documentKey(a1, false, file));
-    const nextKey = typeof reopened === "string" ? reopened : reopened.key;
+    revokeKeys("127.0.0.1", testPort);
+    resolveKey(a2, false, file);
+    const nextKey = resolveKey(a1, false, file).key;
     assert.notEqual(nextKey, keyValue);
     await runCli("close", "--host", "127.0.0.1", "--port", String(testPort));
     await runCli("close", "--host", "127.0.0.1", "--port", String(otherPort));
@@ -1143,12 +1139,17 @@ test(
         /cannot be written|unwritable/i,
       ],
       [
-        "writable by others",
+        "key folder accessible to others",
         () => {
-          fs.mkdirSync(statePath, { recursive: true, mode: 0o777 });
-          fs.chmodSync(statePath, 0o777);
+          fs.mkdirSync(keyPath, { mode: 0o700 });
+          fs.chmodSync(keyPath, 0o755);
         },
         /other users/i,
+      ],
+      [
+        "key folder is a file",
+        () => fs.writeFileSync(keyPath, "x"),
+        /damaged/i,
       ],
       [
         "damaged key file",
@@ -1210,7 +1211,7 @@ test(
         const key = new URLSearchParams(url.hash.slice(1)).get("k");
         assert.ok(key, label);
         assert.match(opened.stderr, pattern);
-        assert.match(opened.stderr, /not survive a restart/i);
+        assert.match(opened.stderr, /not survive a restart.* \/ .*重启后失效/i);
         if (sampleSecret) {
           for (let i = 0; i + 5 <= sampleSecret.length; i++)
             assert.equal(
@@ -1383,3 +1384,139 @@ test(
     }
   },
 );
+
+test(
+  "close without a port keeps going past a stuck Reader and finds one whose key is only in memory",
+  { timeout: 15000 },
+  async (t) => {
+    const { dir, runtimeDir, runCli } = await isolatedEnv(t);
+    const file = dir + "/report.md";
+    fs.writeFileSync(file, "# Report\n\nSeveral Readers.");
+    const statePath = dir + "/.local/share/annotations";
+    const { closeReaders } =
+      await import("../../annotations/reader/control.mjs");
+    const start = async (port) => {
+      const server = serve(port, "127.0.0.1", false, false, 10000);
+      t.after(() => server.close());
+      await once(server, "listening");
+      const { stdout, stderr } = await runCli(
+        "open",
+        file,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+        "--no-browser",
+      );
+      return { server, link: stdout.trim(), stderr };
+    };
+
+    const memoryPort = await freePort();
+    fs.mkdirSync(statePath, { recursive: true });
+    fs.chmodSync(statePath, 0o500);
+    let memory;
+    try {
+      memory = await start(memoryPort);
+    } finally {
+      fs.chmodSync(statePath, 0o700);
+    }
+    assert.match(memory.stderr, /not survive a restart/);
+    // Opening again once the folder is writable must not replace the link.
+    const again = await runCli(
+      "open",
+      file,
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(memoryPort),
+      "--no-browser",
+    );
+    assert.equal(again.stdout.trim(), memory.link);
+    const saved = await start(await freePort());
+    for (const name of fs.readdirSync(runtimeDir))
+      fs.rmSync(runtimeDir + "/" + name);
+    assert.equal(await closeReaders("127.0.0.1"), 2);
+    assert.equal(memory.server.listening, false);
+    assert.equal(saved.server.listening, false);
+
+    // "1-…" sorts before every real port.
+    const stuck = http.createServer(() => {});
+    stuck.listen(runtimeDir + "/1-127.0.0.1.sock");
+    await once(stuck, "listening");
+    t.after(() => {
+      stuck.close();
+      stuck.closeAllConnections?.();
+    });
+    const healthy = await start(await freePort());
+    await assert.rejects(
+      closeReaders("127.0.0.1"),
+      /Closed 1\..*1-127\.0\.0\.1/,
+    );
+    assert.equal(healthy.server.listening, false);
+  },
+);
+
+test("keys are saved when only the outer state folder is group-writable", async (t) => {
+  const { dir, testPort } = await isolatedEnv(t);
+  const statePath = dir + "/.local/share/annotations";
+  fs.mkdirSync(statePath, { recursive: true });
+  fs.chmodSync(statePath, 0o775);
+  const { resolveKey } = await import("../../annotations/reader/keys.mjs");
+  const address = readerAddress("127.0.0.1", testPort);
+  const first = resolveKey(address, false, "/report.md");
+  assert.match(first.key, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(first.warning, undefined);
+  assert.equal(resolveKey(address, false, "/report.md").key, first.key);
+});
+
+test("a link cannot reach another document's asset by a guessed address", async (t) => {
+  const { dir, testPort } = await isolatedEnv(t);
+  fs.writeFileSync(dir + "/a.md", "# A\n\n![](a.svg)");
+  fs.writeFileSync(dir + "/b.md", "# B\n\n![](b.svg)");
+  for (const name of ["a.svg", "b.svg"])
+    fs.writeFileSync(
+      dir + "/" + name,
+      '<svg xmlns="http://www.w3.org/2000/svg"/>',
+    );
+  const server = serve(testPort, "127.0.0.1");
+  t.after(() => {
+    server.close();
+    server.closeAllConnections?.();
+  });
+  await once(server, "listening");
+  const address = readerAddress("127.0.0.1", testPort);
+  const [keyA, keyB] = [
+    await register(address, dir + "/a.md"),
+    await register(address, dir + "/b.md"),
+  ];
+  const get = (path, key) =>
+    fetch(address.origin + path, { headers: { "x-annotations-key": key } });
+  const state = async (file, key) =>
+    (await get("/state?file=" + encodeURIComponent(dir + file), key)).json();
+  const { assetRoot: rootA } = await state("/a.md", keyA);
+  const stateB = await state("/b.md", keyB);
+  const rootB = stateB.assetRoot;
+  assert.equal((await get(rootA + "a.svg", keyA)).status, 200);
+  assert.equal((await get(rootB + "b.svg", keyB)).status, 200);
+  // The address holds a random ID, which another link is never told.
+  const id = rootA.split("/")[2];
+  assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-/);
+  assert.notEqual(rootA, rootB);
+  assert.equal(JSON.stringify(stateB).includes(id), false);
+  const flipped = (id[0] === "0" ? "1" : "0") + id.slice(1);
+  for (const guess of [
+    rootB + "a.svg",
+    rootB + "..%2fa.svg",
+    rootB + "%2e%2e/a.svg",
+    "/asset/" + flipped + "/a.svg",
+    "/asset/" + encodeURIComponent(dir + "/a.md") + "/a.svg",
+    "/asset//a.svg",
+    "/asset/a.svg",
+  ])
+    assert.equal((await get(guess, keyB)).status, 403, guess);
+  assert.equal(
+    (await get("/state?file=" + encodeURIComponent(dir + "/a.md"), keyB))
+      .status,
+    403,
+  );
+});

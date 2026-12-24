@@ -1,8 +1,7 @@
 // The browser only sends the fragment to this script. Strip it immediately,
 // including when a phone reuses the same tab for a new link.
 (() => {
-  const storage = "annotations.reader.key";
-  const mapStorage = "annotations.reader.keys";
+  const storage = "annotations.reader.keys";
   const nonce = document.currentScript.nonce;
   const message = document.querySelector("#ended");
   message.remove();
@@ -10,7 +9,7 @@
 
   function readMap() {
     try {
-      const parsed = JSON.parse(sessionStorage.getItem(mapStorage) || "{}");
+      const parsed = JSON.parse(sessionStorage.getItem(storage) || "{}");
       return parsed && typeof parsed === "object" && !Array.isArray(parsed)
         ? parsed
         : {};
@@ -21,16 +20,13 @@
 
   function writeMap(map) {
     if (Object.keys(map).length)
-      sessionStorage.setItem(mapStorage, JSON.stringify(map));
-    else sessionStorage.removeItem(mapStorage);
+      sessionStorage.setItem(storage, JSON.stringify(map));
+    else sessionStorage.removeItem(storage);
   }
 
   function candidates(file) {
+    if (!file) return [];
     const map = readMap();
-    if (!file) {
-      const last = sessionStorage.getItem(storage);
-      return last ? [last] : [];
-    }
     const list = [];
     if (typeof map[file] === "string") list.push(map[file]);
     const dirs = Object.keys(map)
@@ -39,30 +35,17 @@
     for (const dir of dirs)
       if (typeof map[dir] === "string" && !list.includes(map[dir]))
         list.push(map[dir]);
-    if (!list.length && !Object.keys(map).length) {
-      const legacy = sessionStorage.getItem(storage);
-      if (legacy) list.push(legacy);
-    }
     return list;
   }
 
   function saveKey(file, key) {
-    sessionStorage.setItem(storage, key);
-    if (file) {
-      const map = readMap();
-      map[file] = key;
-      writeMap(map);
-    }
+    if (file) writeMap({ ...readMap(), [file]: key });
   }
 
   function retireKey(key) {
-    if (!key || sessionStorage.getItem(storage) === key)
-      sessionStorage.removeItem(storage);
-    if (key) {
-      const map = readMap();
-      for (const [k, v] of Object.entries(map)) if (v === key) delete map[k];
-      writeMap(map);
-    }
+    const map = readMap();
+    for (const [k, v] of Object.entries(map)) if (v === key) delete map[k];
+    writeMap(map);
   }
 
   function ended(invalid, failedKey) {
@@ -128,9 +111,6 @@
     // Only an opening failure gets the full-page message. A loaded
     // document stays readable after an explicit shutdown or revocation.
     let revoked = false;
-    addEventListener("pageshow", (e) => {
-      if (e.persisted && !revoked) sessionStorage.setItem(storage, activeKey);
-    });
     window.readerEnded = () => {
       if (current !== attempt || revoked) return;
       revoked = true;

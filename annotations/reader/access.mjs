@@ -137,25 +137,16 @@ export function guard(
   server.once("listening", () => {
     control = listenControl(
       address,
-      async (file) => {
+      (file) => {
         const registered = register(file);
         const target = typeof registered === "string" ? registered : file;
         let entry = active.get(target);
-        if (!entry || !entry.saved) {
-          const resolved = await resolveKey(
-            address,
-            Boolean(options.commentsOnly),
-            target,
-          );
-          if (entry && !resolved.saved)
-            entry = { ...entry, warning: resolved.warning };
-          else {
-            entry = resolved;
-            active.set(target, entry);
-          }
+        if (!entry) {
+          entry = resolveKey(address, Boolean(options.commentsOnly), target);
+          active.set(target, entry);
         }
         reset();
-        return { key: entry.key, warning: entry.warning };
+        return entry;
       },
       stop,
       body,
@@ -221,6 +212,5 @@ export function guard(
       if (matchesToken(value, active.get(target)?.key)) ok = true;
     return ok;
   };
-  authorize.checkWaiters = syncWaiters;
   return authorize;
 }
