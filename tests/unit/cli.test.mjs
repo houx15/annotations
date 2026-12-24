@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
+import { agentExitCheck } from "../../annotations/lib/wait-owner.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   transaction,
@@ -248,6 +249,115 @@ test("A killed waiter can be replaced immediately", async (t) => {
   await ask();
   assert.equal((await take()).items?.[0].id, "Q1");
 });
+test("Only a known agent with a confirmed exit or a reused PID ends a wait", () => {
+  for (const name of ["claude", "codex", "opencode", "antigravity", "agy"]) {
+    let info = { name, start: "first" };
+    const gone = agentExitCheck(process.pid, () => info);
+    info = undefined;
+    assert.equal(gone(true), false);
+    info = { name: "renamed", start: "first" };
+    assert.equal(gone(true), false);
+    info = { name, start: "second" };
+    assert.equal(gone(true), true);
+  }
+  for (let info of [
+    undefined,
+    { name: "codex-helper", parent: 1, start: "first" },
+  ]) {
+    const gone = agentExitCheck(process.pid, () => info);
+    info = { name: "codex", start: "second" };
+    assert.equal(gone(true), false);
+  }
+});
+
+// A launcher can disappear while the agent is still waiting for the output.
+// The question arrives only after the launcher has had time to exit.
+const background = 'nohup "$@" > "$OUT" 2>&1 & sleep 3';
+const launcherCases = [
+  [
+    "fast shell exit",
+    "/bin/sh",
+    "-c",
+    'nohup "$@" > "$OUT" 2>&1 & sleep 0.1; true',
+    "sh",
+  ],
+  ["background shell", "/bin/sh", "-c", background + "; true", "sh"],
+  [
+    "nohup script",
+    "/bin/sh",
+    "-c",
+    `nohup sh -c '${background}; true' sh "$@" >/dev/null 2>&1 &`,
+    "sh",
+  ],
+  [
+    "short-lived helper",
+    process.execPath,
+    "-e",
+    'const out = require("fs").openSync(process.env.OUT,"w"); require("child_process").spawn(process.argv[1],process.argv.slice(2),{stdio:["ignore",out,out]}).unref(); setTimeout(()=>{}, 3000)',
+  ],
+];
+if (fs.existsSync("/usr/bin/python3"))
+  launcherCases.push([
+    "Python helper",
+    "/usr/bin/python3",
+    "-c",
+    'import os, subprocess, sys, time; subprocess.Popen(sys.argv[1:], stdout=open(os.environ["OUT"],"w"), stderr=subprocess.STDOUT, start_new_session=True); time.sleep(3)',
+  ]);
+if (fs.existsSync("/bin/zsh"))
+  for (const flag of ["-c", "-lc"])
+    launcherCases.push(["zsh " + flag, "/bin/zsh", flag, background, "zsh"]);
+if (fs.existsSync("/usr/bin/sandbox-exec"))
+  launcherCases.push([
+    "shell without ps",
+    "/usr/bin/sandbox-exec",
+    "-p",
+    '(version 1)(allow default)(deny process-exec (literal "/bin/ps"))',
+    "/bin/sh",
+    "-c",
+    background + "; true",
+    "sh",
+  ]);
+test(
+  "Detached waits survive launcher exit and deliver the next question",
+  { concurrency: true },
+  async (t) => {
+    await Promise.all(
+      launcherCases.map(([name, command, ...args]) =>
+        t.test(name, async (t) => {
+          const { file, ask } = settled(t);
+          const out = file + ".out";
+          await promisify(execFile)(
+            command,
+            [
+              ...args,
+              process.execPath,
+              "annotations/bin/annotations.mjs",
+              "wait",
+              file,
+              "--timeout",
+              "12",
+            ],
+            {
+              env: { ...process.env, OUT: out, ZDOTDIR: path.dirname(file) },
+            },
+          );
+          // An outer nohup can exit immediately, leaving the helper behind.
+          if (name === "nohup script") await delay(3200);
+          await delay(500);
+          assert.ok(read(file).watch, "wait stopped with its launcher");
+          await ask();
+          for (let i = 0; i < 80 && !fs.readFileSync(out, "utf8"); i++)
+            await delay(25);
+          assert.equal(
+            JSON.parse(fs.readFileSync(out, "utf8")).items?.[0]?.id,
+            "Q1",
+          );
+          assert.equal(read(file).watch, null);
+        }),
+      ),
+    );
+  },
+);
 for (const shell of [false, true])
   test(
     "A wait ends when its agent dies" + (shell ? " behind a shell" : ""),
@@ -256,7 +366,7 @@ for (const shell of [false, true])
       // Keep the intermediate shell alive until wait exits, as in background Bash.
       const host = promisify(execFile)(process.execPath, [
         "-e",
-        'require("node:child_process").spawn(process.argv[1], process.argv.slice(2), { stdio: "ignore" })',
+        'process.title = "claude"; require("node:child_process").spawn(process.argv[1], process.argv.slice(2), { stdio: "ignore" })',
         ...(shell ? ["/bin/sh", "-c", '"$@"; exit $?', "sh"] : []),
         process.execPath,
         "annotations/bin/annotations.mjs",

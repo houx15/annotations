@@ -140,6 +140,7 @@
       "properties": {
         "id": { "type": "string", "pattern": "^[QHE][1-9][0-9]*$" },
         "formerId": { "type": "string" },
+        "submissionId": { "type": "string", "pattern": "^[a-f0-9]{32}$" },
         "kind": { "enum": ["question", "highlight", "edit"] },
         "status": {
           "enum": [

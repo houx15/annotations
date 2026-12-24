@@ -390,7 +390,7 @@ export function serve(
                 return tasks.decide(file, data, payload, afterSave);
               // A POST may have committed before its response was lost. Check
               // inside the same lock as the append and never reissue a receipt.
-              const submission = ["ask", "reply", "note"].includes(
+              const submission = ["ask", "reply", "note", "highlight"].includes(
                 payload.action,
               )
                 ? payload.submissionId
@@ -401,17 +401,25 @@ export function serve(
                   !/^[a-f0-9]{32}$/.test(submission)
                 )
                   throw Error("Invalid submission ID");
-                const previous = data.items.find((item) =>
-                  item.thread.some((m) => m.submissionId === submission),
-                );
-                if (previous) return { id: previous.id };
+                for (const item of data.items) {
+                  if (item.submissionId === submission) return { id: item.id };
+                  const previous = item.thread.find(
+                    (m) => m.submissionId === submission,
+                  );
+                  if (previous)
+                    return {
+                      id: item.id,
+                      savedEarlier: previous.text !== payload.text,
+                    };
+                }
               }
               const result = ["edit", "accept", "reject", "revert"].includes(
                 payload.action,
               )
                 ? edit(file, data, source, doc, payload)
                 : change(data, doc, payload);
-              if (submission) result.thread.at(-1).submissionId = submission;
+              if (submission)
+                (result.thread.at(-1) ?? result).submissionId = submission;
               if (
                 ["ask", "reply"].includes(payload.action) ||
                 (commentsOnly && payload.action === "note")

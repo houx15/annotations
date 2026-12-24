@@ -98,7 +98,7 @@ We suggest adding a second help desk on Saturday afternoons. Six volunteers can 
   await expect(page.locator("#Q1 .answer-body")).toBeAttached();
   return { file, start, stop: () => closeReaders(address.host, address.port) };
 }
-async function draftAt(page, index = 6) {
+async function selectAt(page, index = 6) {
   const paragraph = page.locator("article p").nth(index);
   await paragraph.evaluate((p) => {
     p.scrollIntoView({ block: "center" });
@@ -110,6 +110,9 @@ async function draftAt(page, index = 6) {
     s.addRange(r);
     p.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   });
+}
+async function draftAt(page, index) {
+  await selectAt(page, index);
   await page.locator("#pop button").first().click();
   const box = page.locator("#pop textarea");
   await box.fill("Do we have counts for");
@@ -352,3 +355,72 @@ test("Concurrent retries create one question and one Reader receipt", async ({
   expect(saved.items[1].thread).toHaveLength(1);
   expect(saved.items[1].thread[0].requestId).toBeTruthy();
 });
+
+test("Reselecting a moved passage restores the open question draft", async ({
+  page,
+  context,
+}) => {
+  const { file } = await setup(page);
+  const draft = await draftAt(page, 2);
+  await context.setOffline(true);
+  await draft.press("Enter");
+  await expect(page.locator("#pop .primary")).toHaveText("Retry save");
+  fs.writeFileSync(
+    file,
+    "A new introduction.\n\n" + fs.readFileSync(file, "utf8"),
+  );
+  await context.setOffline(false);
+  await expect(page.locator("article")).toContainText("A new introduction.");
+  await draft.press("Enter");
+  await expect(page.locator("#toast")).toContainText("select again");
+  await selectAt(page, 3);
+  await page.locator("#pop button").first().click();
+  await expect(draft).toHaveValue("Do we have counts for");
+  await draft.press("Enter");
+  await expect(page.locator("#Q2")).toContainText("Do we have counts for");
+  expect(read(file).items[1].anchor.quote).toBe("We suggest add");
+});
+for (const highlight of [false, true])
+  test(
+    "Lost response with " +
+      (highlight ? "a repeated highlight" : "an edited question"),
+    async ({ page }) => {
+      const { file } = await setup(page);
+      await page.route(
+        "**/change?*",
+        async (route) => {
+          expect((await route.fetch()).ok()).toBe(true);
+          await route.abort("connectionreset");
+        },
+        { times: 1 },
+      );
+      const button = page.locator("#pop button").nth(1);
+      if (highlight) {
+        await selectAt(page);
+        await button.click();
+        await expect(page.locator("#connection")).toBeVisible();
+      } else {
+        const box = await draftAt(page);
+        await box.press("Enter");
+        await expect(page.locator("#pop .primary")).toHaveText("Retry save");
+        await box.fill("What about Sunday?");
+      }
+      await expect(page.locator("#connection")).toBeHidden();
+      if (highlight) {
+        await button.click();
+        await expect(page.locator("#pop")).toContainText("Add note");
+      } else {
+        await page.locator("#pop .primary").click();
+        await expect(page.locator("#toast")).toContainText(
+          "original comment was saved",
+        );
+        await expect(page.locator("#pop textarea")).toHaveValue(
+          "What about Sunday?",
+        );
+        expect(read(file).items[1].thread[0].text).toBe(
+          "Do we have counts for",
+        );
+      }
+      expect(read(file).items).toHaveLength(2);
+    },
+  );

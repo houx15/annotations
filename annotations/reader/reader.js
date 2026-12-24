@@ -179,6 +179,13 @@ async function change(action, fields = {}) {
     digest: data.documentHash,
     ...fields,
   });
+  if (result.savedEarlier)
+    throw Error(
+      t(
+        "The original comment was saved. Your edits are unsent.",
+        "原批注已保存，修改的内容尚未发送。",
+      ),
+    );
   // A successful write is final even if the subsequent refresh drops.
   try {
     await load();
@@ -391,6 +398,12 @@ function menu() {
       }),
   );
 }
+let movedDraft;
+function newSubmissionId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+    n.toString(16).padStart(2, "0"),
+  ).join("");
+}
 // Keep the attempt ID alongside the draft. Only a user action retries a
 // submission. If the server already committed it, the same ID is harmless.
 function draftButton(input, key, label, submit, cls) {
@@ -401,9 +414,7 @@ function draftButton(input, key, label, submit, cls) {
       if (!input.value.trim() || connection === "ended") return;
       let id = sessionStorage.getItem(attempt);
       if (!id) {
-        id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
-          n.toString(16).padStart(2, "0"),
-        ).join("");
+        id = newSubmissionId();
         sessionStorage.setItem(attempt, id);
       }
       input.readOnly = true;
@@ -414,6 +425,9 @@ function draftButton(input, key, label, submit, cls) {
       } catch (error) {
         if (!connection) {
           sessionStorage.removeItem(attempt);
+          save.textContent = label;
+          if (error.message === "The file changed, select again")
+            movedDraft = key;
           throw error;
         }
         save.textContent = t("Retry save", "重试保存");
@@ -426,11 +440,8 @@ function draftButton(input, key, label, submit, cls) {
   save.classList.add("send-comment");
   if (sessionStorage.getItem(attempt))
     save.textContent = t("Retry save", "重试保存");
-  input.oninput = () => {
-    sessionStorage.setItem(key, input.value);
-    sessionStorage.removeItem(attempt);
-    save.textContent = label;
-  };
+  // Editing does not prove the previous save failed. Keep its ID for retry.
+  input.oninput = () => sessionStorage.setItem(key, input.value);
   return save;
 }
 function compose(action, initial, submit, label = t("Send", "发送")) {
@@ -438,6 +449,13 @@ function compose(action, initial, submit, label = t("Send", "发送")) {
     key = JSON.stringify([file, s.start, s.quote, action]);
   const input = el("textarea");
   input.rows = action === "edit" ? 5 : 3;
+  if (action === "ask" && movedDraft) {
+    if (JSON.parse(movedDraft)[2] === s.quote && !sessionStorage.getItem(key)) {
+      sessionStorage.setItem(key, sessionStorage.getItem(movedDraft) ?? "");
+      sessionStorage.removeItem(movedDraft);
+    }
+    movedDraft = null;
+  }
   input.value = sessionStorage.getItem(key) ?? initial;
   let save;
   if (action === "edit") {
@@ -492,6 +510,7 @@ function ask() {
 }
 async function highlight() {
   const s = selection;
+  s.submissionId ??= newSubmissionId();
   const { id } = await change("highlight", {
     ...s,
     color: localStorage.color || "sage",
@@ -959,7 +978,12 @@ function cardFor(item) {
     // response never arrived. Do not restore it as a draft on the next turn.
     const pending = "annotations.pending:" + file + id;
     const sent = sessionStorage.getItem(pending);
-    if (sent && thread.some((m) => m.submissionId === sent)) {
+    if (
+      sent &&
+      thread.some(
+        (m) => m.submissionId === sent && m.text === sessionStorage[file + id],
+      )
+    ) {
       sessionStorage.removeItem(pending);
       sessionStorage.removeItem(file + id);
     }

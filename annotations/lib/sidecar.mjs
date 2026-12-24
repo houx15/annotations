@@ -1,7 +1,7 @@
 import { occurrences } from "./text.mjs";
 import { suggestionRange } from "./range.mjs";
 import fs from "node:fs";
-import { execFileSync } from "node:child_process";
+import { agentExitCheck } from "./wait-owner.mjs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -419,55 +419,17 @@ function liveWaiter(mark) {
     mark.pid === process.pid
   )
     return false;
-  return running(mark.pid);
-}
-function running(pid) {
   try {
-    process.kill(pid, 0);
+    process.kill(mark.pid, 0);
     return true;
   } catch (error) {
     return error.code === "EPERM";
   }
 }
 
-// A background shell can outlive the agent that will receive the answer.
-// Inspect only the parent chain at startup. Never read command arguments.
-// A restricted host without ps can still monitor its immediate parent.
-function waitOwner() {
-  let pid = process.ppid;
-  for (let depth = 0; depth < 6 && pid > 1; depth++) {
-    let parent;
-    try {
-      parent = execFileSync(
-        "/bin/ps",
-        ["-p", String(pid), "-o", "ppid=", "-o", "comm="],
-        {
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "ignore"],
-          timeout: 1000,
-        },
-      )
-        .trim()
-        .match(/^(\d+)\s+(.+)$/);
-    } catch {
-      break;
-    }
-    if (
-      !parent ||
-      Number(parent[1]) <= 1 ||
-      !/^-?(?:sh|bash|dash|zsh|ksh|fish|csh|tcsh|ash)$/.test(
-        path.basename(parent[2]),
-      )
-    )
-      break;
-    pid = Number(parent[1]);
-  }
-  return pid;
-}
-
 export async function wait(file, agent, seconds, ready, alive) {
   const { documents } = await import("../reader/results.mjs");
-  const owner = waitOwner();
+  const agentGone = agentExitCheck();
   const until = Date.now() + seconds * 1000;
   let heartbeat = 0,
     stopped = false,
@@ -478,14 +440,14 @@ export async function wait(file, agent, seconds, ready, alive) {
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   try {
-    while (!stopped && Date.now() < until && running(owner)) {
+    while (!stopped && Date.now() < until && !agentGone()) {
       if (Date.now() - heartbeat >= 10000) {
         if (alive) {
           const reader = await alive();
           if (!reader) return { closed: true };
-          if (!running(owner)) break;
           if (reader.commentsOnly) mode = { commentsOnly: true };
         }
+        if (heartbeat && agentGone(true)) break;
         const acquired = await transaction(file, (d) => {
           if (liveWaiter(d.watch)) return false;
           d.watch = { agent, heartbeat: now(), pid: process.pid };
@@ -504,8 +466,8 @@ export async function wait(file, agent, seconds, ready, alive) {
         );
         if (ready && ids.length) {
           const tasks = await ready(target, ids);
-          if (!running(owner)) break;
           if (tasks.length) {
+            if (agentGone(true)) break;
             const batch = await list(target, false, verify, agent);
             return { ...batch, ...mode, ready: tasks };
           }
@@ -515,6 +477,7 @@ export async function wait(file, agent, seconds, ready, alive) {
             (i) => Date.now() - Date.parse(i.thread.at(-1).at) >= 2000,
           )
         ) {
+          if (agentGone(true)) break;
           // Another writer may have claimed these while we took the lock.
           const batch = await list(target, false, verify, agent);
           if (batch.items.length) return { ...batch, ...mode };
