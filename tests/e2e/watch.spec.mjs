@@ -130,7 +130,7 @@ for (const zh of [false, true])
       const { file, mark } = await setup(page, zh);
       const status = page.locator("#Q2 .presence"),
         queue = page.locator("#Q3 .presence");
-      const copy = status.locator("button");
+      const copy = queue.locator("button");
       const shot = async (state, id = "Q2") => {
         if (width === 390)
           await page.locator("#" + id).evaluate((card) => {
@@ -163,19 +163,21 @@ for (const zh of [false, true])
       if (width === 390) await page.locator("#notes").click();
       await expect(page.locator("#Q1 .answer-body")).toBeVisible();
       await expect(page.locator("#Q1 .presence")).toHaveCount(0);
-      await expect(status).toContainText(
+      await expect(status).toBeHidden();
+      await expect(page.locator(".copy-agent")).toHaveCount(1);
+      await expect(queue).toContainText(
         zh ? "已保存，还没有 AI 在回答" : "Saved · No AI answering yet",
       );
       await expect(copy).toHaveText(zh ? "叫 AI 来回答" : "Ask AI to answer");
-      await shot("saved");
+      await shot("saved", "Q3");
       await copy.click();
-      await expect(status).toHaveText(
+      await expect(queue).toHaveText(
         zh
           ? "已复制，粘贴给 Claude Code 或 Codex"
           : "Copied. Paste into Claude Code or Codex",
       );
-      await expect(queue.locator("button")).toBeVisible();
-      await shot("copied");
+      await expect(page.locator(".copy-agent")).toHaveCount(0);
+      await shot("copied", "Q3");
       const prompt = await page.evaluate(() => window.copied);
       expect(prompt).toContain(fs.realpathSync(file));
       expect(prompt).toContain(`--follow --host 127.0.0.1 --port ${port}`);
@@ -193,7 +195,7 @@ for (const zh of [false, true])
         };
       });
       await expect(status).toHaveText(
-        zh ? "Claude Code 正在等待批注" : "Claude Code is waiting",
+        zh ? "等待 Claude Code 回答" : "Waiting for Claude Code",
       );
       await expect(status.locator(".avatar.bot")).toBeVisible();
       await shot("waiting");
@@ -226,11 +228,12 @@ for (const zh of [false, true])
       await page.clock.fastForward(270000);
       await expect(status).toContainText(zh ? "正在回答" : "is writing");
       await page.clock.fastForward(33000);
-      await expect(status).toContainText(
+      await expect(queue).toContainText(
         zh ? "这次回答比平时慢" : "Taking longer than usual",
       );
       await expect(copy).toBeVisible();
-      await shot("overdue");
+      await expect(page.locator(".copy-agent")).toHaveCount(1);
+      await shot("overdue", "Q3");
       await answer(
         file,
         [
@@ -263,7 +266,7 @@ test("A killed watcher and an abandoned answer expire without another event", as
   await expect.poll(() => read(file).watch?.agent).toBe("Codex");
   await expect(watch).toBeHidden();
   await mark("ask");
-  await expect(watch).toHaveText("Codex is waiting");
+  await expect(watch).toHaveText("Waiting for Codex");
   const stopped = wait.catch((e) => e.signal);
   wait.child.kill("SIGKILL");
   expect(await stopped).toBe("SIGKILL");
@@ -325,4 +328,36 @@ test("A late arrival stays queued across the first reply and can be reclaimed on
   expect(replies.flatMap((r) => r.refused)).toHaveLength(1);
   await expect(page.locator("#Q2 .answer-body")).toHaveCount(1);
   await expect(second).toHaveCount(0);
+});
+
+test("The invitation follows the latest message and concurrent writers keep their own cards", async ({
+  page,
+}) => {
+  const { file, mark } = await setup(page);
+  await mark("ask");
+  await answer(file, [{ id: "Q1", text: "25%." }], "Codex");
+  await mark("ask", 1);
+  await expect(page.locator("#Q2 .copy-agent")).toBeVisible();
+  await page.locator("#Q1 textarea").fill("What about Sunday?");
+  await page.locator("#Q1 textarea").press("Enter");
+  await expect(page.locator("#Q1 .copy-agent")).toBeVisible();
+  await expect(page.locator(".copy-agent")).toHaveCount(1);
+  const take = async (agent) =>
+    JSON.parse(
+      (await cli("wait", file, "--follow", "--agent", agent, "--timeout", "5"))
+        .stdout,
+    );
+  expect((await take("Codex")).items.map((i) => i.id)).toEqual(["Q1", "Q2"]);
+  await mark("ask", 2);
+  expect((await take("Claude Code")).items.map((i) => i.id)).toEqual(["Q3"]);
+  await expect(page.locator("#Q1 .presence")).toHaveText("Codex is writing");
+  await expect(page.locator("#Q2 .presence")).toHaveText("Waiting for Codex");
+  await expect(page.locator("#Q3 .presence")).toHaveText(
+    "Claude Code is writing",
+  );
+  await answer(file, [{ id: "Q1", revision: 3, text: "1.6%." }], "Codex");
+  await expect(page.locator("#Q2 .presence")).toHaveText("Codex is writing");
+  await expect(page.locator("#Q3 .presence")).toHaveText(
+    "Claude Code is writing",
+  );
 });

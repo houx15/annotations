@@ -274,6 +274,9 @@ iframe {
   font-size: 13px;
   color: var(--ink);
 }
+.presence:empty {
+  display: none;
+}
 .presence .avatar {
   flex: none;
 }

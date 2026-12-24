@@ -50,6 +50,9 @@
       if (current !== attempt) return;
       sessionStorage.setItem(storage, key);
       if (retry) return location.reload();
+      window.readerEnded = () => {
+        if (current === attempt) ended(false);
+      };
       window.readerFetch = async (path, options) => {
         const res = await request(key, path, options);
         if (res.status === 403 && res.headers.has("X-Annotations-Expired")) {

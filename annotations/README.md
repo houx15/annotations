@@ -40,7 +40,7 @@ Write a request in a comment or follow-up. Your agent posts a plan first, then s
 
 **共用电脑或尾网时**，能访问服务并拿到完整链接的人默认可读写这个地址和端口下的所有文档、派活和确认费用。用 `annotations open 周报.md --comments-only --port 4873` 可让整个监听服务只供阅读和批注，不能派活、确认或通过网页修改原文。切换模式请换端口或先停止原服务。同一系统账户下的程序仍有该账户的文件权限。
 
-只有当前服务亲自收到的提问和追问才能派活。下载来的批注或上次服务留下的留言仍可回答，需要派活请重新留言。智能体按宿主权限工作，技能说明约束资料范围和操作。工具负责核验请求和确认、限制成果写入位置及卡片可打开的文件，不另设沙箱。
+仅批注模式下，除非所有者在智能体对话中另行指定文件，否则智能体只根据当前文档回答。只有当前服务亲自收到的提问和追问才能派活。下载来的批注或上次服务留下的留言仍可回答，需要派活请重新留言。智能体按宿主权限工作，技能说明约束资料范围和操作。工具负责核验请求和确认、限制成果写入位置及卡片可打开的文件，不另设沙箱。
 
 首次写成果时会在 `~/.local/share/annotations/result-key` 创建本机签名密钥，供重启后核对卡片。请妥善保管。密钥丢失或换电脑后可直接打开 Markdown 文件。升级后请关闭旧服务，重新打开并使用新链接。批注文件仍是第 1 版，旧版只能显示普通文字摘要，不能操作任务。降级前请备份，旧工具丢掉的字段不会自动恢复。
 
@@ -69,12 +69,12 @@ The listener stops after two hours without an authenticated request or local ope
 ## Review · 阅读与批注
 
 1. Open a file or folder. Select a passage and choose **Ask**. Enter sends and Shift+Enter adds a line. Esc keeps an unsent draft in this tab. Highlight saves immediately. Choose a colour or add a note. Use **Aa** to change language or turn shortcuts A, H and E off.
-2. Keep the agent session open. If you opened the Reader yourself or your agent stopped, choose **Ask AI to answer** inside the question card and paste the prompt into a fresh agent session on the same computer. Claude Code can wait in the background. Codex may occupy the turn and use quota for polling.
+2. Keep the agent session open. If you opened the Reader yourself or your agent stopped, choose **Ask AI to answer** inside the question card and paste the prompt into a fresh agent session on the same computer. If Codex needs permission, it should ask before sharing the link. Allow continuing access only for `annotations wait` and `annotations answer`. You may see one prompt for each. Work requires separate checks. Claude Code can wait in the background. Codex may occupy the turn and use quota for polling.
 3. Keep `report.md.annotations.json` beside the document. Questions and answers change only this file. **Edit**, **Accept** and **Revert** write the document. Markdown edits replace whole source blocks. HTML edits require a unique text match. Keep figures, scripts, styles and fonts in the document’s directory or its subfolders. HTML runs in an isolated frame. HTTPS assets are blocked by default. The notice above the document lists blocked hosts. Choose **Allow for this file** only if you trust the report to contact external sites and load scripts. The browser remembers the file path on this Reader port. Uncheck **Aa → Allow HTTPS assets for this report** to revoke access. For a single link, use `annotations open --remote report.html` without changing the saved choice. Markdown supports relative images and a limited set of attribute-free tags including `br`, `details` and `summary`.
 4. On a phone, confirm before exporting. **Export to file** writes a `.pre-export` backup and embeds threads. The Reader shows exported Markdown without the added markers in a read-only view. **Clean file** removes the markers from the file and resumes annotation. Clean before the next export. If the markup itself has been edited, inspect the backup before manual recovery.
 
 1. 打开文件或文件夹。选中文字，点击**提问**。回车发送，Shift+回车换行。Esc 会在当前标签页保留草稿。点击**高亮**立即保存，也可以换颜色或添加笔记。点击 **Aa** 切换语言或关闭 A、H、E 快捷键。
-2. 保持智能体会话开启。如果自行打开了阅读器，或智能体已停止回答，在问题卡片中点**叫 AI 来回答**，把复制的提示词粘贴到同一台电脑上的新会话。Claude Code 可在后台等待。Codex 可能占用当前对话，轮询也可能消耗额度。等待批注的智能体失去联系 25 秒后，卡片会显示暂无 AI 回答。作答超过五分钟，卡片会提示用时较长，可以再叫 AI 来回答。每次提问只保留最先送达的回答。
+2. 保持智能体会话开启。如果自行打开了阅读器，或智能体已停止回答，在问题卡片中点**叫 AI 来回答**，把复制的提示词粘贴到同一台电脑上的新会话。若 Codex 需要权限，会在发链接前询问。持续授权只限 `annotations wait` 和 `annotations answer`，两条命令可能各问一次。派活另行确认。Claude Code 可在后台等待。Codex 可能占用当前对话，轮询也可能消耗额度。等待批注的智能体失去联系 25 秒后，卡片会显示暂无 AI 回答。作答超过五分钟，卡片会提示用时较长，可以再叫 AI 来回答。只保留针对最新消息的第一条回答。无人作答时，按钮只出现在最新的待答问题里。滚动、选文和输入都会延长阅读时间。会话结束后，用原标签页和相同端口重新打开可恢复草稿。
 3. 将 `report.md.annotations.json` 与原文放在一起。提问和回答只更新批注文件。**编辑**、**接受**和**还原**会修改原文。Markdown 编辑整段源码，HTML 要求所选文字唯一。请将图片、脚本、样式和字体放在文档目录或其子目录。HTML 在隔离环境中运行。默认拦截 HTTPS 资源，文档上方会显示被拦截的域名。只有在信任报告可以访问外部网站并加载脚本时，才点击**允许此文件加载**。浏览器会按阅读器端口和文件路径记住选择。在 **Aa** 中取消勾选“允许此报告加载 HTTPS 资源”即可撤销。使用 `annotations open --remote report.html` 可生成允许加载的链接，不改变已保存的选择。Markdown 支持相对路径图片和不带属性的 `br`、`details`、`summary` 等标签。
 4. 手机上导出时需要确认。**导出到文件**会先保存 `.pre-export` 备份，再写入批注。导出后，阅读器以只读方式显示 Markdown 原文和批注，隐藏导出标记。点击**清除导出**可移除文件中的标记并继续批注。如果导出标记本身已被修改，请检查备份后手动恢复。
 

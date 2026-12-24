@@ -19,6 +19,7 @@ try {
     JSON.stringify(
       items.map((i) => ({
         id: i.id,
+        revision: i.revision,
         text: "The **field notes** confirm this observation.",
         detail: "Weekday visits only.",
         sources: ["Table 1"],

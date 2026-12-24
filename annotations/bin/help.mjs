@@ -26,19 +26,19 @@ Keep every link private. One link covers this listener, including work and appro
   answer: [
     "<file> <answers.json|-> [--agent NAME]",
     "Append replies and report answered and refused IDs as JSON.",
-    'Use - to read JSON from standard input.\nSupply an array like [{"id":"Q1","text":"An answer"}].\nOptional fields are detail, sources and suggestion ({old,new}). Agent defaults to Agent.',
+    'Use - to read JSON from standard input.\nCopy each revision from list or wait, e.g. [{"id":"Q1","revision":1,"text":"An answer"}]. Only first messages default to 1. A changed question returns its current thread and revision.\nOptional fields are detail, sources and suggestion ({old,new}). Agent defaults to Agent.',
   ],
   wait: [
     "<file> [--agent NAME] [--follow] [--timeout S] [--host IP] [--port N]",
     'Wait for an open question, then print list JSON or {"timeout":true}.',
-    "Agent defaults to Agent. --follow waits until the specified Reader closes (closed: true). A second watcher gets busy: true. --timeout limits seconds (default 7200 without --follow). Questions settle for 2 seconds. Includes linked results at every depth. Use the returned document. Approved or retried tasks wake wait on the matching listener. Without an address, wait checks for a unique active owner.",
+    "Agent defaults to Agent. --follow waits until the specified Reader closes (closed: true). A second live waiter gets busy: true. A comments-only batch carries commentsOnly: true. Older Readers must be reopened to follow. --timeout limits seconds (default 7200 without --follow). Questions settle for 2 seconds. Includes linked results at every depth. Use the returned document. Approved or retried tasks wake wait on the matching listener. Without an address, wait checks for a unique active owner.",
   ],
   task: [
     "<file> <action> [ID] [options] [--agent NAME] [--host IP] [--port N]",
     "Manage requests received through this Reader.",
     `Use the same host and port as open. Actions:
 list                              Show verified messages, inResult and ready tasks.
-take REQUEST --plan TEXT [--cost COST]  Claim a request. Any cost, even zero,
+take REQUEST_ID --plan TEXT [--cost COST]  Claim a request. Any cost, even zero,
                                   requests approval before work starts.
 claim TASK                        Take approved or retried work.
 step TOKEN --step TEXT            Report a real step.

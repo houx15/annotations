@@ -991,31 +991,44 @@ function watch() {
   const open = data.items.filter(
     (i) => i.kind === "question" && i.status === "open",
   );
-  // The agent takes a batch in returned order. Later arrivals join the queue.
-  const first =
-    Array.isArray(data.writing?.ids) &&
-    open.find((i) => data.writing.ids.includes(i.id));
-  const writing = first && age(data.writing) >= 0 && age(data.writing) < 300000;
+  const marks = [
+    data.writing,
+    ...(Array.isArray(data.otherWriters) ? data.otherWriters : []),
+  ].filter((b) => Array.isArray(b?.ids));
+  const live = (mark) => age(mark) >= 0 && age(mark) < 300000;
   const handoff =
     age(data.handoff) >= 0 && age(data.handoff) < 25000 ? data.handoff : null;
-  for (const item of open) {
+  const active = handoff ?? marks.find(live);
+  const cards = open.map((item) => {
+    const batch = marks.find((b) => b.ids.includes(item.id));
+    const writer = live(batch) ? batch : null;
+    const agent =
+      writer?.agent ?? waiting?.agent ?? (batch ? null : active?.agent);
+    return { item, batch, writer, agent };
+  });
+  // Show a single invitation. A follow-up can make an older card newest.
+  const newest = cards
+    .filter((c) => !c.agent)
+    .reduce(
+      (last, { item }) =>
+        !last || item.thread.at(-1)?.at >= last.thread.at(-1)?.at ? item : last,
+      null,
+    );
+  for (const { item, batch, writer, agent } of cards) {
     const slot = $(item.id)?.querySelector(":scope > .presence");
     if (!slot) continue;
-    const agent = writing
-      ? data.writing.agent
-      : (waiting?.agent ?? handoff?.agent);
     let message;
-    if (writing && first === item)
+    if (writer && writer.ids[0] === item.id)
       message = agent + t(" is writing", " 正在回答");
-    else if (writing || (handoff && !waiting))
-      message = t(`Waiting for ${agent}`, `等待 ${agent} 回答`);
-    else if (waiting) message = agent + t(" is waiting", " 正在等待批注");
-    else if (first) message = t("Taking longer than usual", "这次回答比平时慢");
+    else if (agent) message = t(`Waiting for ${agent}`, `等待 ${agent} 回答`);
+    else if (item !== newest) message = "";
+    else if (batch) message = t("Taking longer than usual", "这次回答比平时慢");
     else message = t("Saved · No AI answering yet", "已保存，还没有 AI 在回答");
     if (slot.dataset.message === message) continue;
     slot.dataset.message = message;
     slot.classList.toggle("inactive", !agent);
     slot.replaceChildren();
+    if (!message) continue;
     if (agent) {
       const avatar = el("span", null, "avatar bot");
       if ($("icon-bot")) avatar.append(icon("bot"));
@@ -1111,7 +1124,14 @@ async function load(passive = false) {
     if (n !== seq) return;
   }
   receivedAt = Date.now();
-  data = { ...data, export: null, writing: null, handoff: null, ...next };
+  data = {
+    ...data,
+    export: null,
+    writing: null,
+    otherWriters: null,
+    handoff: null,
+    ...next,
+  };
   if (data.parent) {
     $("name").textContent = document.title = data.document;
     $("path").textContent =
@@ -1308,11 +1328,12 @@ window.onresize = place;
 // Native EventSource cannot attach the private header. The server sends
 // one SSE block per change. A complete block (including the initial ready
 // comment on reconnect) means the latest state should be read once.
-async function networkEvents(refresh) {
+async function networkEvents(refresh, failures = 0) {
   try {
     const response = await request("/events" + query);
     if (response.status === 204 || response.status === 403) return;
     if (!response.ok) throw Error("Reader stream unavailable");
+    failures = 0;
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let pending = "";
@@ -1327,12 +1348,35 @@ async function networkEvents(refresh) {
       }
     }
   } catch {
-    /* Retry a dropped connection after the device wakes. */
+    // Allow transient disconnects and laptop wake-ups before ending the tab.
+    if (++failures >= 6 && window.readerEnded) return window.readerEnded();
   }
   if (document.getElementById("paper"))
-    setTimeout(() => networkEvents(refresh), 2000);
+    setTimeout(() => networkEvents(refresh, failures), 2000);
 }
 if (file && !restoring) {
+  // Only signs of actual reading extend the session. An idle tab and
+  // background updates caused by a wait must still expire.
+  let lastActivity = -Infinity;
+  function activity() {
+    if (!data.activityInterval || document.hidden || !$("paper")) return;
+    const now = performance.now();
+    if (now - lastActivity < data.activityInterval) return;
+    lastActivity = now;
+    request("/activity").catch(() => {
+      lastActivity = -Infinity;
+    });
+  }
+  for (const event of [
+    "scroll",
+    "pointermove",
+    "pointerdown",
+    "selectionchange",
+    "input",
+    "keydown",
+    "focus",
+  ])
+    window.addEventListener(event, activity, { capture: true, passive: true });
   window.addEventListener("pageshow", (e) => {
     if (e.persisted) {
       restoreNote = new URLSearchParams(location.search).get("focus");

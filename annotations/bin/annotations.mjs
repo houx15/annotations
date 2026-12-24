@@ -158,7 +158,7 @@ async function run() {
                   return [];
                 }
               },
-              follow ? followReader(address, file) : undefined,
+              follow ? followReader(address) : undefined,
             ),
           );
           break;

@@ -25,7 +25,9 @@ function request(socketPath, path, file) {
         path,
         method: "POST",
         agent: false,
-        signal: AbortSignal.timeout(path === "/task" ? 15000 : 1500),
+        signal: AbortSignal.timeout(
+          path === "/task" ? 15000 : path === "/follow" ? 5000 : 1500,
+        ),
       },
       (res) => {
         let value = "";
@@ -37,7 +39,12 @@ function request(socketPath, path, file) {
             return reject(
               Error(
                 value ||
-                  (["/task", "/open-tasks", "/open-comments"].includes(path)
+                  ([
+                    "/task",
+                    "/open-tasks",
+                    "/open-comments",
+                    "/follow",
+                  ].includes(path)
                     ? oldReader
                     : "Reader refused " + path),
               ),
@@ -72,17 +79,26 @@ export async function taskRequest(address, payload) {
   return JSON.parse(result);
 }
 
-// An empty ready query is passive, including on v1.1 Readers. Pin this
-// listener so a replacement on the same port cannot inherit a wait.
-export function followReader(address, file) {
+// Probe capabilities without resetting idle time. Older Readers count
+// heartbeat-driven page refreshes as activity and cannot safely be followed.
+export function followReader(address) {
   const socket = socketName(address);
   const inode = () => fs.statSync(socket, { throwIfNoEntry: false })?.ino;
   const initial = inode();
-  return async () =>
-    initial !== undefined &&
-    inode() === initial &&
-    (await request(socket, "/ready", JSON.stringify({ file, ids: [] }))) !==
-      null;
+  return async () => {
+    for (let attempt = 0; ; attempt++) {
+      if (initial === undefined || inode() !== initial) return false;
+      try {
+        const response = await request(socket, "/follow");
+        if (response === null || inode() !== initial) return false;
+        if (!response) throw Error(oldReader);
+        return JSON.parse(response);
+      } catch (error) {
+        if (attempt >= 2 || !["ABORT_ERR", "ECONNRESET"].includes(error.code))
+          throw error;
+      }
+    }
+  };
 }
 
 // Match live jobs, never trust a listener address supplied by a sidecar.
@@ -159,6 +175,8 @@ export function listenControl(
             );
         return res.end(open(await body(req)));
       }
+      if (req.method === "POST" && req.url === "/follow")
+        return res.end(JSON.stringify({ commentsOnly }));
       if (req.method === "POST" && req.url === "/ready" && poll) {
         const { file, ids } = JSON.parse(await body(req));
         const ready = await poll(file, ids);

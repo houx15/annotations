@@ -365,9 +365,9 @@ test(
     const { address, server, request, headers } = await gated(t, 600, {
       poll: async () => undefined,
     });
-    const alive = followReader(address, "sample.md");
+    const alive = followReader(address);
     const closed = once(server, "close");
-    assert.equal(await alive(), true);
+    assert.deepEqual(await alive(), { commentsOnly: false });
     await new Promise((resolve) => setTimeout(resolve, 350));
     assert.equal(
       (
@@ -393,5 +393,51 @@ test(
       String(address.port),
     );
     assert.deepEqual(JSON.parse(stdout), { closed: true });
+  },
+);
+
+for (const version of ["1.0", "1.1"])
+  test(
+    "Follow refuses a " + version + " Reader before publishing a heartbeat",
+    async (t) => {
+      const file = temp(t) + "/sample.md";
+      fs.writeFileSync(file, "Example");
+      const socket =
+        "/tmp/annotations-" + process.getuid() + "/" + port + "-127.0.0.1.sock";
+      const server = http.createServer((req, res) => {
+        req.resume();
+        res
+          .writeHead(req.url === "/ready" && version === "1.1" ? 200 : 400)
+          .end();
+      });
+      server.listen(socket);
+      t.after(() => server.close());
+      await once(server, "listening");
+      await assert.rejects(
+        cli("wait", file, "--follow", "--port", String(port), "--timeout", "1"),
+        /older version.*close it and open again/i,
+      );
+      assert.equal(fs.existsSync(file + ".annotations.json"), false);
+    },
+  );
+
+test(
+  "A slow follow probe retries through an eleven-second pause",
+  { timeout: 20000 },
+  async (t) => {
+    const address = readerAddress("127.0.0.1", port);
+    const socket =
+      "/tmp/annotations-" + process.getuid() + "/" + port + "-127.0.0.1.sock";
+    let calls = 0;
+    const server = http.createServer((req, res) => {
+      req.resume();
+      if (++calls < 3) return;
+      setTimeout(() => res.end(JSON.stringify({ commentsOnly: true })), 1000);
+    });
+    server.listen(socket);
+    t.after(() => server.close());
+    await once(server, "listening");
+    assert.deepEqual(await followReader(address)(), { commentsOnly: true });
+    assert.equal(calls, 3);
   },
 );

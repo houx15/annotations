@@ -139,7 +139,7 @@ export async function transaction(
     const result = update(data, source, doc, diskSource, (fn) =>
       commits.push(fn),
     );
-    if (data.writing && !pendingBatch(data)) delete data.writing;
+    if (data.writing) setBatches(data, batches(data));
     if (
       data.handoff &&
       (data.watch ||
@@ -228,34 +228,43 @@ export function list(file, all = false, verify, writer) {
   return transaction(
     file,
     (data, source, doc) => {
-      if (writer) {
-        if (writing(data)) return { busy: true };
-        const ids = data.items.filter(openQuestion).map((i) => i.id);
-        if (ids.length) data.writing = { agent: writer, heartbeat: now(), ids };
+      const items = writer
+        ? available(data, writer)
+        : data.items.filter((i) => !i.deleted && (all || i.status === "open"));
+      if (writer && items.length) {
+        const ids = items.map((i) => i.id);
+        const claimed = new Set(ids);
+        const keep = batches(data).map((batch) => ({
+          ...batch,
+          ids: batch.ids.filter((id) => !claimed.has(id)),
+        }));
+        setBatches(data, [...keep, { agent: writer, heartbeat: now(), ids }]);
       }
       return {
         document: file,
         type: data.documentType,
-        items: data.items
-          .filter((i) => !i.deleted && (all || i.status === "open"))
-          .map((item) => {
-            const { quote, section, start, end, state } = item.anchor;
-            const { plain } = doc();
-            return {
-              ...item,
-              quote,
-              section,
-              paragraph:
-                state === "orphaned"
-                  ? ""
-                  : plain.slice(
-                      plain.lastIndexOf("\n", start - 1) + 1,
-                      plain.indexOf("\n", end) < 0
-                        ? plain.length
-                        : plain.indexOf("\n", end),
-                    ),
-            };
-          }),
+        ...(items.some((i) => i.thread.at(-1)?.commentsOnly)
+          ? { commentsOnly: true }
+          : {}),
+        items: items.map((item) => {
+          const { quote, section, start, end, state } = item.anchor;
+          const { plain } = doc();
+          return {
+            ...item,
+            revision: item.thread.length,
+            quote,
+            section,
+            paragraph:
+              state === "orphaned"
+                ? ""
+                : plain.slice(
+                    plain.lastIndexOf("\n", start - 1) + 1,
+                    plain.indexOf("\n", end) < 0
+                      ? plain.length
+                      : plain.indexOf("\n", end),
+                  ),
+          };
+        }),
       };
     },
     { verify },
@@ -282,6 +291,7 @@ export function answer(file, answers, agent) {
       refused = [];
     for (const {
       id,
+      revision = 1,
       text,
       detail = null,
       sources = [],
@@ -290,6 +300,19 @@ export function answer(file, answers, agent) {
       const i = data.items.find((i) => i.id === id && !i.deleted);
       if (i?.status !== "open") {
         refused.push({ id, reason: "Not open" });
+        continue;
+      }
+      // A re-list by another session (even one with the same display name)
+      // must never move the revision of an answer already in flight. Threads
+      // are append-only. Legacy answers can safely target the first turn.
+      if (revision !== i.thread.length) {
+        refused.push({
+          id,
+          reason: "Question changed, read it again",
+          revision: i.thread.length,
+          thread: i.thread,
+          ...(i.thread.at(-1)?.commentsOnly ? { commentsOnly: true } : {}),
+        });
         continue;
       }
       if (suggestion) {
@@ -323,13 +346,14 @@ export function answer(file, answers, agent) {
     // A saved reply is a fresh signal. Allow the next question in this
     // batch its own five minutes. For arrivals outside the batch, bridge
     // the short gap before the next wait without reserving another claim.
-    const batch = data.writing;
-    if (
-      batch?.agent === agent &&
-      Array.isArray(batch?.ids) &&
-      answered.some((id) => batch.ids.includes(id))
-    ) {
-      if (pendingBatch(data)) batch.heartbeat = now();
+    for (const batch of batches(data)) {
+      if (
+        batch.agent !== agent ||
+        !answered.some((id) => batch.ids.includes(id))
+      )
+        continue;
+      if (data.items.some((i) => openQuestion(i) && batch.ids.includes(i.id)))
+        batch.heartbeat = now();
       else if (data.items.some(openQuestion))
         data.handoff = { agent, heartbeat: now() };
     }
@@ -358,23 +382,54 @@ function recent(mark, lifetime) {
   const age = Date.now() - Date.parse(mark?.heartbeat);
   return age >= 0 && age < lifetime;
 }
-// Keep an overdue batch visible until it closes or a new waiter takes over.
-// The timestamp limits exclusivity, not whether a late answer may be saved.
-function writing(data) {
-  return recent(data.writing, 300000) && pendingBatch(data);
+// Keep the first batch in the original field for older Readers. A second
+// writer can take new questions without invalidating an earlier batch.
+function batches(data) {
+  return [
+    data.writing,
+    ...(Array.isArray(data.otherWriters) ? data.otherWriters : []),
+  ].filter((batch) => Array.isArray(batch?.ids));
 }
-function pendingBatch(data) {
-  return (
-    Array.isArray(data.writing.ids) &&
-    data.items.some((i) => openQuestion(i) && data.writing.ids.includes(i.id))
+function setBatches(data, marks) {
+  const open = new Set(data.items.filter(openQuestion).map((i) => i.id));
+  const pending = marks
+    .map((mark) => ({ ...mark, ids: mark.ids.filter((id) => open.has(id)) }))
+    .filter((mark) => mark.ids.length);
+  if (pending.length) data.writing = pending[0];
+  else delete data.writing;
+  if (pending.length > 1) data.otherWriters = pending.slice(1);
+  else delete data.otherWriters;
+}
+function available(data, agent) {
+  const held = new Set(
+    batches(data)
+      .filter((b) => b.agent !== agent && recent(b, 300000))
+      .flatMap((b) => b.ids),
   );
+  return data.items.filter((i) => openQuestion(i) && !held.has(i.id));
+}
+function liveWaiter(mark) {
+  if (
+    !recent(mark, 25000) ||
+    !Number.isSafeInteger(mark.pid) ||
+    mark.pid <= 0 ||
+    mark.pid === process.pid
+  )
+    return false;
+  try {
+    process.kill(mark.pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
 }
 
 export async function wait(file, agent, seconds, ready, alive) {
   const { documents } = await import("../reader/results.mjs");
   const until = Date.now() + seconds * 1000;
   let heartbeat = 0,
-    stopped = false;
+    stopped = false,
+    mode = {};
   const stop = () => {
     stopped = true;
   };
@@ -383,21 +438,21 @@ export async function wait(file, agent, seconds, ready, alive) {
   try {
     while (!stopped && Date.now() < until) {
       if (Date.now() - heartbeat >= 10000) {
-        if (alive && !(await alive())) return { closed: true };
+        if (alive) {
+          const reader = await alive();
+          if (!reader) return { closed: true };
+          if (reader.commentsOnly) mode = { commentsOnly: true };
+        }
         const acquired = await transaction(file, (d) => {
-          if (
-            writing(d) ||
-            (recent(d.watch, 25000) && d.watch.pid !== process.pid)
-          )
-            return false;
+          if (liveWaiter(d.watch)) return false;
           d.watch = { agent, heartbeat: now(), pid: process.pid };
           return true;
         });
         if (!acquired) return { busy: true };
         heartbeat = Date.now();
       }
-      for (const { file: target, items, verify } of documents(file)) {
-        const ids = items.flatMap((i) =>
+      for (const { file: target, data, verify } of documents(file)) {
+        const ids = data.items.flatMap((i) =>
           i.deleted || i.status === "resolved"
             ? []
             : i.thread
@@ -408,25 +463,27 @@ export async function wait(file, agent, seconds, ready, alive) {
           const tasks = await ready(target, ids);
           if (tasks.length) {
             const batch = await list(target, false, verify, agent);
-            return batch.busy ? batch : { ...batch, ready: tasks };
+            return { ...batch, ...mode, ready: tasks };
           }
         }
         if (
-          items.some(
-            (i) =>
-              openQuestion(i) &&
-              Date.now() - Date.parse(i.thread.at(-1).at) >= 2000,
+          available(data, agent).some(
+            (i) => Date.now() - Date.parse(i.thread.at(-1).at) >= 2000,
           )
-        )
-          return await list(target, false, verify, agent);
+        ) {
+          // Another writer may have claimed these while we took the lock.
+          const batch = await list(target, false, verify, agent);
+          if (batch.items.length) return { ...batch, ...mode };
+        }
       }
       await delay(250);
     }
     return { timeout: true };
   } finally {
-    await transaction(file, (d) => {
-      if (d.watch?.pid === process.pid) d.watch = null;
-    });
+    if (heartbeat)
+      await transaction(file, (d) => {
+        if (d.watch?.pid === process.pid) d.watch = null;
+      });
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
   }

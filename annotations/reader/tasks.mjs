@@ -19,8 +19,12 @@ export function taskBoard(commentsOnly = false) {
   const receipts = new Map(),
     jobs = new Map();
   function mark(file, item, verify, afterSave) {
-    if (commentsOnly) return;
     const message = item.thread.at(-1);
+    // Keep the restriction if the same document is read through another listener.
+    if (commentsOnly) {
+      message.commentsOnly = true;
+      return;
+    }
     message.requestId = randomUUID();
     afterSave(() =>
       receipts.set(message.requestId, {
@@ -260,13 +264,13 @@ export function taskBoard(commentsOnly = false) {
         if (data.export) throw Error("Clean the export first");
         if (op === "take") {
           const receipt = receipts.get(id);
-          const item = data.items.find((i) => i.id === receipt?.id);
+          if (!receipt) throw Error("Unknown request ID / 未知请求 ID");
+          const item = data.items.find((i) => i.id === receipt.id);
           if (
             !item ||
             item.deleted ||
             item.kind !== "question" ||
             item.status !== "open" ||
-            !receipt ||
             receipt.taken ||
             !valid(file, item, item.thread.at(-1)) ||
             item.thread.at(-1).requestId !== id

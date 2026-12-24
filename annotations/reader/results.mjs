@@ -189,20 +189,20 @@ export function* documents(root) {
   for (const { file, ids } of pending) {
     if (seen.has(file)) continue;
     seen.add(file);
-    let items;
+    let data;
     const verify = () => {
       if (resolveResults(root, ids).file !== file)
         throw Error("Invalid result");
     };
     try {
       verify();
-      items = read(file).items;
+      data = read(file);
     } catch (error) {
       if (!ids.length) throw error;
       continue;
     }
-    yield { file, items, verify };
-    for (const item of items) {
+    yield { file, data, verify };
+    for (const item of data.items) {
       if (item.deleted) continue;
       for (const m of item.thread) {
         const id = m.task?.result?.id;

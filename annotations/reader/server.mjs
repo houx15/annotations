@@ -212,6 +212,7 @@ export function serve(
   ip = loopback,
   allowUnsafeHost = false,
   commentsOnly = false,
+  idleMs = 2 * 60 * 60 * 1000,
 ) {
   const tasks = taskBoard(commentsOnly);
   const address = readerAddress(ip, port, allowUnsafeHost);
@@ -251,6 +252,7 @@ export function serve(
       const asset = url.startsWith("/asset/") && req.method === "GET";
       if (!allowedRequest(address, req.headers, asset)) return deny();
       if (!(await authorize(req, res, url, send, deny))) return;
+      if (url === "/activity") return send("", "text/plain", 204);
       if (asset) return assets.serve(url, res, send, deny);
       if (url === "/client") return send(clientBundle(), "application/json");
       if (url === "/open") return deny();
@@ -311,6 +313,7 @@ export function serve(
               rootWatch: parent ? read(root).watch : null,
               commentsOnly,
               serverTime: Date.now(),
+              activityInterval: Math.min(180000, idleMs / 3),
               items: data.items
                 .filter((i) => !i.deleted)
                 .map((i, row) => ({
@@ -399,7 +402,7 @@ export function serve(
       send(e.message, undefined, 400);
     }
   });
-  const authorize = guard(server, address, add, clear, body, undefined, {
+  const authorize = guard(server, address, add, clear, body, idleMs, {
     commentsOnly,
     task: tasks.command,
     pending: tasks.pending,

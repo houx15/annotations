@@ -117,7 +117,7 @@ test("Reader tasks stay in the thread, support child annotations and return afte
   ]);
   await expect.poll(() => read(file).watch?.agent).toBe("Codex");
   await ask(page, "four-inch", "How?");
-  await expect(page.locator(".presence")).toHaveText("Codex is waiting");
+  await expect(page.locator(".presence")).toHaveText("Waiting for Codex");
   expect(JSON.parse(await waiting).document).toBe(
     fs.realpathSync(test.info().outputPath("Notes #1-notes/Water levels.md")),
   );
@@ -177,6 +177,34 @@ test("A comments-only listener accepts notes but cannot issue permissions, chang
   const { task, file } = await setup(page, true);
   await ask(page, "six inches", "Please make another report.");
   expect(read(file).items[0].thread[0].requestId).toBeUndefined();
+  expect(
+    JSON.parse(await cli(["wait", file, "--follow", "--timeout", "5"]))
+      .commentsOnly,
+  ).toBe(true);
+  expect(JSON.parse(await cli(["list", file, "--json"])).commentsOnly).toBe(
+    true,
+  );
+  const reply = await page.evaluate(
+    async () =>
+      (
+        await window.readerFetch("/change" + location.search, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "reply",
+            id: "Q1",
+            text: "Can you quote another file?",
+          }),
+        })
+      ).ok,
+  );
+  expect(reply).toBe(true);
+  const late = await answer(
+    file,
+    [{ id: "Q1", revision: 1, text: "Old reply" }],
+    "Agent",
+  );
+  expect(late.refused[0].commentsOnly).toBe(true);
   await expect(task(["list"])).rejects.toThrow(/Comments only/);
   await expect(cli(["open", file, "--no-browser"])).rejects.toThrow(
     /mode differs/,
@@ -264,7 +292,11 @@ test("An answered cost question restores approval without another review", async
   await page.locator("#Q1 textarea").fill("Why $4?");
   await page.locator("#Q1 textarea").press("Enter");
   await expect(page.locator(".task-status")).toContainText("Content changed");
-  await answer(file, [{ id: "Q1", text: "Four records at $1" }], "Agent");
+  await answer(
+    file,
+    [{ id: "Q1", revision: 3, text: "Four records at $1" }],
+    "Agent",
+  );
   await expect(page.locator("#Q1")).toContainText("Four records");
   await page.reload();
   await expect(page.locator(".task-actions .primary")).toHaveCSS(

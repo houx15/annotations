@@ -86,7 +86,10 @@ test("Only the receiving Reader can turn a new, unchanged question or follow-up 
   assert.equal(prepared, undefined);
   await transaction(file, (d) => (d.items[0].thread[0].requestId = "prepared"));
   assert.deepEqual((await call("list")).requests, []);
-  await assert.rejects(call("take", "prepared", { plan: "A plan" }), /changed/);
+  await assert.rejects(
+    call("take", "prepared", { plan: "A plan" }),
+    /Unknown request ID/,
+  );
   assert.deepEqual(
     (await answer(file, [{ id: "Q1", text: "Please ask again." }], "Agent"))
       .answered,
@@ -96,7 +99,7 @@ test("Only the receiving Reader can turn a new, unchanged question or follow-up 
   const other = taskBoard();
   await assert.rejects(
     other.command({ op: "take", file, id, agent: "Agent", plan: "A plan" }),
-    /changed/,
+    /Unknown request ID/,
   );
   const copy = file + ".md";
   fs.copyFileSync(file, copy);
@@ -385,7 +388,17 @@ test("Only answered Reader follow-ups leave an unchanged proposal approvable", a
   for (const text of ["Why?", "Per day?"]) {
     await ask(text, reader, true);
     await assert.rejects(decide("approve", offer), /changed/);
-    await answer(file, [{ id: "Q1", text: "Two days at $2 each." }], "Agent");
+    await answer(
+      file,
+      [
+        {
+          id: "Q1",
+          revision: read(file).items[0].thread.length,
+          text: "Two days at $2 each.",
+        },
+      ],
+      "Agent",
+    );
   }
   await decide("approve", offer);
   const { token } = await call("claim", taskId);
@@ -396,7 +409,11 @@ test("An answered question cannot excuse a different document, price or plan", a
   const { file, reader, ask, decide, take, call, current } = fixture(t);
   const { taskId } = await take({ cost: "$4" });
   await ask("Why?", reader, true);
-  await answer(file, [{ id: "Q1", text: "Two records." }], "Agent");
+  await answer(
+    file,
+    [{ id: "Q1", revision: 3, text: "Two records." }],
+    "Agent",
+  );
   fs.appendFileSync(file, " Extra");
   await assert.rejects(decide("approve"), /changed/);
   await decide("review");
@@ -410,4 +427,30 @@ test("An answered question cannot excuse a different document, price or plan", a
   assert.equal(next.cost, "$6");
   await call("finish", next.token, { summary: "Done" });
   assert.equal(current().state, "done");
+});
+
+test("A direct writer on a result cannot end a wait on its parent", async (t) => {
+  const { file, take, finish, current, ask } = fixture(t);
+  const { token } = await take();
+  await finish(token);
+  const child = resolveResults(file, [current().result.id]).file;
+  await transaction(child, (d, _, doc) => {
+    const item = change(d, doc, {
+      action: "ask",
+      digest: d.documentHash,
+      start: 0,
+      end: 3,
+      text: "Child?",
+    });
+    item.thread[0].at = new Date(0).toISOString();
+  });
+  const { wait } = await import("../../annotations/lib/sidecar.mjs");
+  assert.equal((await wait(child, "Direct", 1)).document, child);
+  const root = wait(file, "Root", 2);
+  await new Promise((r) => setTimeout(r, 350));
+  await ask("Parent?");
+  await transaction(file, (d) => {
+    d.items.at(-1).thread[0].at = new Date(0).toISOString();
+  });
+  assert.equal((await root).document, file);
 });

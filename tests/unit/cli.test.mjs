@@ -137,7 +137,6 @@ test("one waiter takes existing questions and catches arrivals during an answer"
   );
   assert.equal(read(file).writing.agent, "First");
   await ask("Second?");
-  assert.deepEqual(await second(), { busy: true });
   await answer(file, [{ id: "Q1", text: "One" }], "First");
   assert.equal(read(file).writing, undefined);
   assert.equal(read(file).handoff.agent, "First");
@@ -150,7 +149,9 @@ test("one waiter takes existing questions and catches arrivals during an answer"
   await transaction(file, (d) => {
     d.writing.heartbeat = new Date(Date.now() - 270000).toISOString();
   });
-  assert.deepEqual(await second(), { busy: true });
+  assert.deepEqual(await cli("wait", "--timeout", "1", "--agent", "Second"), {
+    timeout: true,
+  });
   await transaction(file, (d) => {
     d.writing.heartbeat = new Date(Date.now() - 301000).toISOString();
   });
@@ -165,3 +166,156 @@ test("one waiter takes existing questions and catches arrivals during an answer"
   assert.equal(read(file).items[1].thread.length, 2);
   assert.equal(read(file).writing, undefined);
 });
+
+const earlier = (seconds) =>
+  new Date(Date.now() - seconds * 1000).toISOString();
+function settled(t) {
+  const { file, ask, cli } = setup(t);
+  return {
+    file,
+    cli,
+    async ask(...args) {
+      const { id } = await ask(...args);
+      await transaction(file, (d) => {
+        d.items.find((i) => i.id === id).thread.at(-1).at = earlier(3);
+      });
+    },
+    take: (agent = "A") => cli("wait", "--timeout", "1", "--agent", agent),
+  };
+}
+test("A partial batch returns to its writer", async (t) => {
+  const { file, ask, take } = settled(t);
+  await ask();
+  await ask();
+  assert.equal((await take()).items.length, 2);
+  await answer(file, [{ id: "Q1", text: "One" }], "A");
+  assert.deepEqual(
+    (await take()).items?.map((i) => i.id),
+    ["Q2"],
+  );
+});
+test("A refused suggestion returns to its writer immediately and before expiry", async (t) => {
+  const { file, ask, take } = settled(t);
+  await ask();
+  await take();
+  const bad = await answer(
+    file,
+    [{ id: "Q1", text: "Two", suggestion: { old: "absent", new: "new" } }],
+    "A",
+  );
+  assert.equal(bad.refused.length, 1);
+  for (const age of [0, 290, 301]) {
+    await transaction(file, (d) => {
+      d.writing.heartbeat = earlier(age);
+    });
+    assert.equal((await take()).items?.[0].id, "Q1");
+  }
+});
+test("A dead writer holds only its own batch until it expires", async (t) => {
+  const { file, ask, take } = settled(t);
+  await ask();
+  await take();
+  await transaction(file, (d) => {
+    d.writing.heartbeat = earlier(30);
+  });
+  await ask();
+  assert.deepEqual(
+    (await take("B")).items?.map((i) => i.id),
+    ["Q2"],
+  );
+  assert.deepEqual(await take("C"), { timeout: true });
+  await transaction(file, (d) => {
+    d.writing.heartbeat = earlier(301);
+  });
+  assert.deepEqual(
+    (await take("C")).items.map((i) => i.id),
+    ["Q1"],
+  );
+});
+test("A killed waiter can be replaced immediately", async (t) => {
+  const { file, ask, take } = settled(t);
+  const p = promisify(execFile)(process.execPath, [
+    "annotations/bin/annotations.mjs",
+    "wait",
+    file,
+    "--timeout",
+    "5",
+  ]);
+  for (let i = 0; i < 80 && !read(file).watch; i++) await delay(25);
+  assert.equal(read(file).watch.pid, p.child.pid);
+  p.child.kill("SIGKILL");
+  await assert.rejects(p, { signal: "SIGKILL" });
+  await ask();
+  assert.equal((await take()).items?.[0].id, "Q1");
+});
+for (const other of ["A", "B"])
+  test(
+    "A late answer cannot swallow a follow-up after another session of " +
+      other +
+      " answers",
+    async (t) => {
+      const { file, ask, take } = settled(t);
+      await ask("Why 25%?");
+      const first = (await take()).items[0];
+      await transaction(file, (d) => {
+        d.writing.heartbeat = earlier(301);
+      });
+      const second = (await take(other)).items[0];
+      await answer(
+        file,
+        [{ id: "Q1", revision: second.revision, text: "From the table" }],
+        other,
+      );
+      await ask("And Sunday?", "reply");
+      const fresh = await take(other);
+      const stale = await answer(
+        file,
+        [{ id: "Q1", revision: first.revision, text: "Saturday only" }],
+        "A",
+      );
+      assert.equal(stale.refused[0]?.thread?.at(-1).text, "And Sunday?");
+      assert.equal(read(file).items[0].status, "open");
+      const replies = await Promise.all(
+        [1, 2].map(() =>
+          answer(
+            file,
+            [
+              {
+                id: "Q1",
+                revision: fresh.items[0].revision,
+                text: "Sunday too",
+              },
+            ],
+            other,
+          ),
+        ),
+      );
+      assert.equal(replies.flatMap((r) => r.answered).length, 1);
+    },
+  );
+for (const via of ["list", "wait"])
+  test(
+    via + " rejects an unversioned answer after a second message while open",
+    async (t) => {
+      const { file, ask, take, cli } = settled(t);
+      await ask();
+      if (via === "list") await cli("list", "--json");
+      else await take();
+      await ask("Second message", "reply");
+      const stale = await answer(file, [{ id: "Q1", text: "First only" }], "A");
+      assert.match(stale.refused[0]?.reason ?? "", /Question changed/);
+      assert.equal(stale.refused[0].thread.at(-1).text, "Second message");
+      const next = (await take()).items[0];
+      assert.equal(next.thread.length, 2);
+      assert.deepEqual(
+        (
+          await answer(
+            file,
+            [{ id: "Q1", revision: next.revision, text: "Both" }],
+            "A",
+          )
+        ).answered,
+        ["Q1"],
+      );
+    },
+  );
