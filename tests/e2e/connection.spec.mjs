@@ -98,18 +98,18 @@ We suggest adding a second help desk on Saturday afternoons. Six volunteers can 
   await expect(page.locator("#Q1 .answer-body")).toBeAttached();
   return { file, start, stop: () => closeReaders(address.host, address.port) };
 }
-async function selectAt(page, index = 6) {
+async function selectAt(page, index = 6, length = 14) {
   const paragraph = page.locator("article p").nth(index);
-  await paragraph.evaluate((p) => {
+  await paragraph.evaluate((p, length) => {
     p.scrollIntoView({ block: "center" });
     const r = new Range();
     r.setStart(p.firstChild, 0);
-    r.setEnd(p.firstChild, 14);
+    r.setEnd(p.firstChild, length);
     const s = getSelection();
     s.removeAllRanges();
     s.addRange(r);
     p.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-  });
+  }, length);
 }
 async function draftAt(page, index) {
   await selectAt(page, index);
@@ -373,12 +373,26 @@ test("Reselecting a moved passage restores the open question draft", async ({
   await expect(page.locator("article")).toContainText("A new introduction.");
   await draft.press("Enter");
   await expect(page.locator("#toast")).toContainText("select again");
-  await selectAt(page, 3);
-  await page.locator("#pop button").first().click();
+  const reselect = async (length) => {
+    await selectAt(page, 3, length);
+    await page.locator("#pop button").first().click();
+  };
+  await reselect(25);
   await expect(draft).toHaveValue("Do we have counts for");
+  await draft.fill("Do we have counts for Sundays?");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await reselect(14);
+  await expect(draft).toHaveValue("Do we have counts for Sundays?");
   await draft.press("Enter");
-  await expect(page.locator("#Q2")).toContainText("Do we have counts for");
+  await expect(page.locator("#Q2")).toContainText(
+    "Do we have counts for Sundays?",
+  );
   expect(read(file).items[1].anchor.quote).toBe("We suggest add");
+  for (const length of [25, 14]) {
+    await reselect(length);
+    await expect(draft).toHaveValue("");
+    await draft.press("Escape");
+  }
 });
 for (const highlight of [false, true])
   test(

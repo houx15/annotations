@@ -5,7 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { agentExitCheck } from "../../annotations/lib/wait-owner.mjs";
+import {
+  agentExitCheck,
+  parseProcStat,
+} from "../../annotations/lib/wait-owner.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   transaction,
@@ -249,6 +252,20 @@ test("A killed waiter can be replaced immediately", async (t) => {
   await ask();
   assert.equal((await take()).items?.[0].id, "Q1");
 });
+test("Linux process identity uses field 22 after the last command parenthesis", () => {
+  const fields =
+    "S 42 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 12345678901234567 23 24";
+  for (const name of ["claude", "a) b (c", "d [x] ))"]) {
+    assert.deepEqual(parseProcStat(`123 (${name}) ${fields}\n`), {
+      parent: 42,
+      name,
+      start: "12345678901234567",
+    });
+  }
+  assert.equal(parseProcStat("123 (claude) S 42"), undefined);
+  assert.equal(parseProcStat("123 (claude) S malformed " + fields), undefined);
+});
+
 test("Only a known agent with a confirmed exit or a reused PID ends a wait", () => {
   for (const name of ["claude", "codex", "opencode", "antigravity", "agy"]) {
     let info = { name, start: "first" };

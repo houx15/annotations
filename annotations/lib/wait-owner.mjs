@@ -1,12 +1,33 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { readFileSync } from "node:fs";
 
 const agents = new Set(["claude", "codex", "opencode", "antigravity", "agy"]);
 
-// BSD and GNU ps both support these fields. Never inspect command arguments.
-// Fix the locale and time zone so a running agent keeps the same start stamp.
+// Linux field 2 can contain spaces and parentheses. After its final ')',
+// the remaining fields start at 3 (state). Field 22 is ticks since boot,
+// independent of wall-clock corrections. Keep its exact decimal value.
+export function parseProcStat(stat) {
+  const open = stat.indexOf("("),
+    close = stat.lastIndexOf(")");
+  if (open < 0 || close <= open) return;
+  const fields = stat
+    .slice(close + 1)
+    .trim()
+    .split(/\s+/);
+  if (!/^\d+$/.test(fields[1]) || !/^\d+$/.test(fields[19])) return;
+  return {
+    parent: Number(fields[1]),
+    name: stat.slice(open + 1, close),
+    start: fields[19],
+  };
+}
+
 function processInfo(pid) {
   try {
+    if (process.platform === "linux")
+      return parseProcStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
+    // On macOS fix the locale and time zone for a stable start stamp.
     const row = execFileSync(
       "/bin/ps",
       ["-p", String(pid), "-o", "ppid=", "-o", "lstart=", "-o", "comm="],
@@ -28,7 +49,7 @@ function processInfo(pid) {
         name: path.basename(row[3]),
       };
   } catch {
-    // Sandboxed hosts can deny ps. An unknown parent never ends a wait.
+    // Sandboxed hosts can deny process inspection. An unknown parent never ends a wait.
   }
 }
 

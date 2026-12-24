@@ -398,7 +398,9 @@ function menu() {
       }),
   );
 }
-let movedDraft;
+// After a stale selection, every new Ask for this document edits the same
+// draft until it is sent or cleared. The new selection supplies the anchor.
+const movedDraft = "annotations.reselect:" + file;
 function newSubmissionId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
     n.toString(16).padStart(2, "0"),
@@ -422,12 +424,16 @@ function draftButton(input, key, label, submit, cls) {
         await submit(input.value, id);
         sessionStorage.removeItem(attempt);
         sessionStorage.removeItem(key);
+        if (sessionStorage.getItem(movedDraft) === key)
+          sessionStorage.removeItem(movedDraft);
       } catch (error) {
         if (!connection) {
           sessionStorage.removeItem(attempt);
           save.textContent = label;
-          if (error.message === "The file changed, select again")
-            movedDraft = key;
+          if (error.message === "The file changed, select again") {
+            sessionStorage.setItem(key, input.value);
+            sessionStorage.setItem(movedDraft, key);
+          }
           throw error;
         }
         save.textContent = t("Retry save", "重试保存");
@@ -445,17 +451,15 @@ function draftButton(input, key, label, submit, cls) {
   return save;
 }
 function compose(action, initial, submit, label = t("Send", "发送")) {
-  const s = selection,
-    key = JSON.stringify([file, s.start, s.quote, action]);
+  const s = selection;
+  let key = JSON.stringify([file, s.start, s.quote, action]);
+  if (action === "ask") {
+    const previous = sessionStorage.getItem(movedDraft);
+    if (previous && sessionStorage.getItem(previous)) key = previous;
+    else if (previous) sessionStorage.removeItem(movedDraft);
+  }
   const input = el("textarea");
   input.rows = action === "edit" ? 5 : 3;
-  if (action === "ask" && movedDraft) {
-    if (JSON.parse(movedDraft)[2] === s.quote && !sessionStorage.getItem(key)) {
-      sessionStorage.setItem(key, sessionStorage.getItem(movedDraft) ?? "");
-      sessionStorage.removeItem(movedDraft);
-    }
-    movedDraft = null;
-  }
   input.value = sessionStorage.getItem(key) ?? initial;
   let save;
   if (action === "edit") {
