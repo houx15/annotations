@@ -9,6 +9,16 @@ import { serve } from "../../annotations/reader/server.mjs";
 import { readerAddress } from "../../annotations/reader/address.mjs";
 import { register, closeReaders } from "../../annotations/reader/control.mjs";
 
+let outerState;
+test.beforeEach(() => {
+  outerState = process.env.ANNOTATIONS_STATE_DIR;
+  process.env.ANNOTATIONS_STATE_DIR = test.info().outputPath("state");
+});
+test.afterEach(() => {
+  if (outerState === undefined) delete process.env.ANNOTATIONS_STATE_DIR;
+  else process.env.ANNOTATIONS_STATE_DIR = outerState;
+});
+
 test("private links recover in the same tab, isolate other ports and expire on restart", async ({
   page,
   context,
@@ -271,5 +281,80 @@ test("Reopening after idle expiry keeps the earlier link working, preserves comm
         "/tmp/annotations-" + process.getuid() + "/" + p + "-127.0.0.1.sock",
         { force: true },
       );
+  }
+});
+
+test("Back and Forward in the same tab work across two opened document links and a folder link", async ({
+  page,
+}) => {
+  const port = await readerPort();
+  const address = readerAddress("127.0.0.1", port);
+  const home = test.info().outputPath("back-home");
+  const runtime = fs.mkdtempSync("/tmp/ann-back-");
+  fs.chmodSync(runtime, 0o700);
+  const docs = test.info().outputPath("docs");
+  fs.mkdirSync(docs, { recursive: true });
+  const fileA = docs + "/first.md";
+  const fileB = docs + "/second.md";
+  fs.writeFileSync(fileA, "# First document\n\nAlpha passage.");
+  fs.writeFileSync(fileB, "# Second document\n\nBeta passage.");
+
+  const prevState = process.env.ANNOTATIONS_STATE_DIR;
+  const prevRuntime = process.env.ANNOTATIONS_RUNTIME_DIR;
+  process.env.ANNOTATIONS_STATE_DIR = home + "/state";
+  process.env.ANNOTATIONS_RUNTIME_DIR = runtime;
+
+  const server = serve(port, address.host);
+  await once(server, "listening");
+  try {
+    const keyA = await register(address, fileA);
+    const keyB = await register(address, fileB);
+    const keyDir = await register(address, docs);
+
+    await page.goto(
+      address.origin +
+        "/unlock?file=" +
+        encodeURIComponent(fileA) +
+        "#k=" +
+        keyA,
+    );
+    await expect(page.locator("article h1")).toHaveText("First document");
+
+    await page.goto(
+      address.origin +
+        "/unlock?file=" +
+        encodeURIComponent(fileB) +
+        "#k=" +
+        keyB,
+    );
+    await expect(page.locator("article h1")).toHaveText("Second document");
+
+    await page.goBack();
+    await expect(page.locator("article h1")).toHaveText("First document");
+    await expect(page.locator("#connection")).toBeHidden();
+
+    await page.goForward();
+    await expect(page.locator("article h1")).toHaveText("Second document");
+    await expect(page.locator("#connection")).toBeHidden();
+
+    await page.goto(
+      address.origin +
+        "/unlock?file=" +
+        encodeURIComponent(docs) +
+        "#k=" +
+        keyDir,
+    );
+    await expect(page.locator("article h2")).toHaveText("Documents");
+    await page.getByText("first.md", { exact: true }).click();
+    await expect(page.locator("article h1")).toHaveText("First document");
+    await page.goBack();
+    await expect(page.locator("article h2")).toHaveText("Documents");
+  } finally {
+    await closeReaders(address.host, port);
+    if (prevState === undefined) delete process.env.ANNOTATIONS_STATE_DIR;
+    else process.env.ANNOTATIONS_STATE_DIR = prevState;
+    if (prevRuntime === undefined) delete process.env.ANNOTATIONS_RUNTIME_DIR;
+    else process.env.ANNOTATIONS_RUNTIME_DIR = prevRuntime;
+    fs.rmSync(runtime, { recursive: true, force: true });
   }
 });

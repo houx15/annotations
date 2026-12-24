@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import http from "node:http";
@@ -20,11 +20,22 @@ import {
 import { assetRoots, resources } from "../../annotations/reader/assets.mjs";
 import { serve } from "../../annotations/reader/server.mjs";
 
+const suiteState = fs.mkdtempSync(os.tmpdir() + "/ann-listener-state-");
+process.env.ANNOTATIONS_STATE_DIR = suiteState;
+after(() => fs.rmSync(suiteState, { recursive: true, force: true }));
+
 const cli = (...args) =>
   promisify(execFile)(
     process.execPath,
     ["annotations/bin/annotations.mjs", ...args],
-    { env: { ...process.env, ANNOTATIONS_HOST: "" }, timeout: 4000 },
+    {
+      env: {
+        ...process.env,
+        ANNOTATIONS_HOST: "",
+        ANNOTATIONS_STATE_DIR: process.env.ANNOTATIONS_STATE_DIR || suiteState,
+      },
+      timeout: 4000,
+    },
   );
 const port = 30000 + (process.pid % 9000);
 function temp(t) {
@@ -679,29 +690,46 @@ test(
       fs.readFileSync(file + ".annotations.json", "utf8").includes(oldKey),
       false,
     );
-    const keyStore = dir + "/.local/share/annotations/reader-keys";
-    const keyStat = fs.lstatSync(keyStore);
-    assert.equal(keyStat.mode & 0o077, 0);
-    assert.equal(fs.readFileSync(keyStore, "utf8").includes(file), false);
+    const keyDir = dir + "/.local/share/annotations/reader-keys";
+    const dirStat = fs.lstatSync(keyDir);
+    assert.equal(dirStat.isDirectory(), true);
+    assert.equal(dirStat.mode & 0o077, 0);
+    const keyEntry = fs
+      .readdirSync(keyDir)
+      .find((n) => fs.readFileSync(keyDir + "/" + n, "utf8").trim() === oldKey);
+    assert.ok(keyEntry);
+    const keyFile = keyDir + "/" + keyEntry;
+    assert.equal(fs.lstatSync(keyFile).mode & 0o077, 0);
+    assert.equal(keyEntry.includes("report.md"), false);
+    assert.equal(fs.readFileSync(keyFile, "utf8").includes(file), false);
 
     // Unsafe non-tailnet, non-loopback addresses never persist keys to disk.
-    const { documentKey } = await import("../../annotations/reader/keys.mjs");
+    const { documentKey, resolveKey } =
+      await import("../../annotations/reader/keys.mjs");
     const unsafeAddr = readerAddress("192.0.2.10", testPort, true);
     const u1 = await documentKey(unsafeAddr, false, file);
     const u2 = await documentKey(unsafeAddr, false, file);
     assert.notEqual(u1, u2);
-    assert.equal(fs.readFileSync(keyStore, "utf8").includes(u1), false);
-
-    // World/group-readable key store is refused without leaking keys.
-    fs.chmodSync(keyStore, 0o644);
-    await assert.rejects(
-      documentKey(readerAddress("127.0.0.1", testPort), false, file),
-      (err) => /0600/.test(err.message) && !err.message.includes(oldKey),
+    assert.equal(
+      fs.readdirSync(keyDir).some((n) => n.includes("192.0.2.10")),
+      false,
     );
-    fs.chmodSync(keyStore, 0o600);
+
+    // World/group-readable key file is not used and falls back to memory without leaking keys.
+    fs.chmodSync(keyFile, 0o644);
+    const fallbackRes = await resolveKey(
+      readerAddress("127.0.0.1", testPort),
+      false,
+      file,
+    );
+    assert.equal(fallbackRes.saved, false);
+    assert.notEqual(fallbackRes.key, oldKey);
+    assert.match(fallbackRes.warning, /0600/);
+    assert.equal(fallbackRes.warning.includes(oldKey.slice(0, 6)), false);
+    fs.chmodSync(keyFile, 0o600);
 
     await runCli("close", "--host", "127.0.0.1", "--port", String(testPort));
-    assert.equal(fs.existsSync(keyStore), false);
+    assert.equal(fs.existsSync(keyDir), false);
   },
 );
 
@@ -977,5 +1005,381 @@ test(
         .stdout,
     );
     assert.equal(closed.closed, 1);
+  },
+);
+
+test(
+  "per-key files in 0700 reader-keys prevent a paused open from reviving a revoked key",
+  { timeout: 10000 },
+  async (t) => {
+    const { dir, testPort, runCli } = await isolatedEnv(t);
+    const otherPort = await freePort();
+    const file = dir + "/report.md";
+    fs.writeFileSync(file, "# Report\n\nPer-file key storage.");
+    const { documentKey, revokeKeys } =
+      await import("../../annotations/reader/keys.mjs");
+    const a1 = readerAddress("127.0.0.1", testPort);
+    const a2 = readerAddress("127.0.0.1", otherPort);
+    const first = await Promise.resolve(documentKey(a1, false, file));
+    const keyValue = typeof first === "string" ? first : first.key;
+    const keyDir = dir + "/.local/share/annotations/reader-keys";
+    const dirStat = fs.lstatSync(keyDir);
+    assert.equal(dirStat.isDirectory(), true);
+    assert.equal(dirStat.mode & 0o077, 0);
+    const entries = fs.readdirSync(keyDir);
+    assert.equal(entries.length, 1);
+    const entryStat = fs.lstatSync(keyDir + "/" + entries[0]);
+    assert.equal(entryStat.isFile(), true);
+    assert.equal(entryStat.mode & 0o077, 0);
+    assert.equal(
+      fs.readFileSync(keyDir + "/" + entries[0], "utf8").includes(file),
+      false,
+    );
+
+    // Pause an unrelated open while revoking a1's key; a1's key must never come back.
+    await Promise.resolve(revokeKeys("127.0.0.1", testPort));
+    await Promise.resolve(documentKey(a2, false, file));
+    const reopened = await Promise.resolve(documentKey(a1, false, file));
+    const nextKey = typeof reopened === "string" ? reopened : reopened.key;
+    assert.notEqual(nextKey, keyValue);
+    await runCli("close", "--host", "127.0.0.1", "--port", String(testPort));
+    await runCli("close", "--host", "127.0.0.1", "--port", String(otherPort));
+  },
+);
+
+test(
+  "close always stops the Reader and drops in-memory keys first, and reports failed key deletion cleanly",
+  { timeout: 10000 },
+  async (t) => {
+    const { dir, testPort, runCli } = await isolatedEnv(t);
+    const file = dir + "/report.md";
+    fs.writeFileSync(file, "# Report\n\nClose stops first.");
+    const statePath = dir + "/.local/share/annotations";
+    const keyPath = statePath + "/reader-keys";
+
+    for (const mutate of [
+      () => {
+        if (fs.lstatSync(keyPath).isDirectory()) {
+          for (const f of fs.readdirSync(keyPath))
+            fs.writeFileSync(keyPath + "/" + f, "broken");
+        } else fs.writeFileSync(keyPath, "{truncated");
+      },
+      () => {
+        if (fs.lstatSync(keyPath).isDirectory()) fs.chmodSync(keyPath, 0o500);
+        else fs.chmodSync(statePath, 0o500);
+      },
+    ]) {
+      const server = serve(testPort, "127.0.0.1", false, false, 10000);
+      t.after(() => {
+        server.close();
+        server.closeAllConnections?.();
+      });
+      await once(server, "listening");
+      const { stdout } = await runCli(
+        "open",
+        file,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(testPort),
+        "--no-browser",
+      );
+      const url = new URL(stdout.trim());
+      const key = new URLSearchParams(url.hash.slice(1)).get("k");
+      mutate();
+      try {
+        const closed = once(server, "close");
+        const res = await runCli(
+          "close",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          String(testPort),
+        ).catch((e) => e);
+        await Promise.race([
+          closed,
+          new Promise((_, rej) =>
+            setTimeout(() => rej(Error("Reader stayed open")), 1500),
+          ),
+        ]);
+        assert.equal(server.listening, false);
+        await assert.rejects(
+          fetch(url.origin + "/state" + url.search, {
+            headers: { "x-annotations-key": key },
+          }),
+        );
+        const errText = res.stderr ?? "";
+        for (let i = 0; i + 6 <= key.length; i++)
+          assert.equal(errText.includes(key.slice(i, i + 6)), false);
+      } finally {
+        try {
+          fs.chmodSync(statePath, 0o700);
+          if (fs.existsSync(keyPath) && fs.lstatSync(keyPath).isDirectory())
+            fs.chmodSync(keyPath, 0o700);
+        } catch {}
+        fs.rmSync(keyPath, { recursive: true, force: true });
+      }
+    }
+  },
+);
+
+test(
+  "open falls back to an in-memory key when state storage is unwritable, damaged or accessible to others",
+  { timeout: 12000 },
+  async (t) => {
+    const { dir, runCli } = await isolatedEnv(t);
+    const file = dir + "/report.md";
+    fs.writeFileSync(file, "# Report\n\nFallback key check.");
+    const statePath = dir + "/.local/share/annotations";
+    const keyPath = statePath + "/reader-keys";
+
+    const cases = [
+      [
+        "unwritable",
+        () => {
+          fs.mkdirSync(statePath, { recursive: true, mode: 0o500 });
+          fs.chmodSync(statePath, 0o500);
+        },
+        /cannot be written|unwritable/i,
+      ],
+      [
+        "writable by others",
+        () => {
+          fs.mkdirSync(statePath, { recursive: true, mode: 0o777 });
+          fs.chmodSync(statePath, 0o777);
+        },
+        /other users/i,
+      ],
+      [
+        "damaged key file",
+        async (p) => {
+          const s = serve(p, "127.0.0.1", false, false, 300);
+          await once(s, "listening");
+          const first = await runCli(
+            "open",
+            file,
+            "--host",
+            "127.0.0.1",
+            "--port",
+            String(p),
+            "--no-browser",
+          );
+          const leakedCandidate = new URLSearchParams(
+            new URL(first.stdout.trim()).hash.slice(1),
+          ).get("k");
+          await once(s, "close");
+          if (fs.lstatSync(keyPath).isDirectory()) {
+            for (const f of fs.readdirSync(keyPath))
+              fs.writeFileSync(
+                keyPath + "/" + f,
+                leakedCandidate.slice(0, 12) + '"bad',
+              );
+          } else {
+            fs.writeFileSync(
+              keyPath,
+              '{"key":"' + leakedCandidate.slice(0, 12),
+            );
+          }
+          return leakedCandidate;
+        },
+        /damaged/i,
+      ],
+    ];
+
+    for (const [label, prepare, pattern] of cases) {
+      const p = await freePort();
+      fs.mkdirSync(statePath, { recursive: true, mode: 0o700 });
+      fs.chmodSync(statePath, 0o700);
+      fs.rmSync(keyPath, { recursive: true, force: true });
+      const sampleSecret = await prepare(p);
+
+      const s1 = serve(p, "127.0.0.1", false, false, 400);
+      t.after(() => s1.close());
+      await once(s1, "listening");
+      try {
+        const opened = await runCli(
+          "open",
+          file,
+          "--host",
+          "127.0.0.1",
+          "--port",
+          String(p),
+          "--no-browser",
+        );
+        const url = new URL(opened.stdout.trim());
+        const key = new URLSearchParams(url.hash.slice(1)).get("k");
+        assert.ok(key, label);
+        assert.match(opened.stderr, pattern);
+        assert.match(opened.stderr, /not survive a restart/i);
+        if (sampleSecret) {
+          for (let i = 0; i + 5 <= sampleSecret.length; i++)
+            assert.equal(
+              opened.stderr.includes(sampleSecret.slice(i, i + 5)),
+              false,
+            );
+        }
+        assert.equal(
+          (
+            await fetch(url.origin + "/state" + url.search, {
+              headers: { "x-annotations-key": key },
+            })
+          ).status,
+          200,
+        );
+        await once(s1, "close");
+
+        // Restore writable state folder: temporary key must not have been persisted.
+        fs.chmodSync(statePath, 0o700);
+        fs.rmSync(keyPath, { recursive: true, force: true });
+        const s2 = serve(p, "127.0.0.1", false, false, 400);
+        t.after(() => s2.close());
+        await once(s2, "listening");
+        const nextOpen = await runCli(
+          "open",
+          file,
+          "--host",
+          "127.0.0.1",
+          "--port",
+          String(p),
+          "--no-browser",
+        );
+        const nextKey = new URLSearchParams(
+          new URL(nextOpen.stdout.trim()).hash.slice(1),
+        ).get("k");
+        assert.notEqual(nextKey, key);
+        await once(s2, "close");
+      } finally {
+        fs.chmodSync(statePath, 0o700);
+        fs.rmSync(keyPath, { recursive: true, force: true });
+      }
+    }
+  },
+);
+
+test(
+  "follow names its document to keep an opened folder alive without scanning folders, and legacy empty follow still counts",
+  { timeout: 10000 },
+  async (t) => {
+    const { dir, testPort, runCli } = await isolatedEnv(t);
+    const sub = dir + "/docs/sub";
+    fs.mkdirSync(sub, { recursive: true });
+    const file = sub + "/note.md";
+    fs.writeFileSync(file, "# Folder note\n\nNo folder scan.");
+
+    const server = serve(testPort, "127.0.0.1", false, false, 1000);
+    t.after(() => {
+      server.close();
+      server.closeAllConnections?.();
+    });
+    await once(server, "listening");
+    await runCli(
+      "open",
+      dir + "/docs",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(testPort),
+      "--no-browser",
+    );
+
+    let folderScans = 0;
+    const origReaddir = fs.readdirSync;
+    fs.readdirSync = (target, ...rest) => {
+      if (String(target).startsWith(dir + "/docs")) folderScans++;
+      return origReaddir(target, ...rest);
+    };
+    const waiter = runCli(
+      "wait",
+      file,
+      "--follow",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(testPort),
+      "--timeout",
+      "1.6",
+    );
+    try {
+      await new Promise((r) => setTimeout(r, 1350));
+      assert.equal(server.listening, true);
+      assert.equal(folderScans, 0);
+      await waiter;
+      await once(server, "close");
+    } finally {
+      fs.readdirSync = origReaddir;
+      waiter.child?.kill();
+      await waiter.catch(() => {});
+    }
+
+    // Legacy empty /follow body also counts as waiting for an opened listener.
+    const pLegacy = await freePort();
+    const legacyServer = serve(pLegacy, "127.0.0.1", false, false, 700);
+    t.after(() => legacyServer.close());
+    await once(legacyServer, "listening");
+    await runCli(
+      "open",
+      file,
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(pLegacy),
+      "--no-browser",
+    );
+    const legacyFollow = followReader(readerAddress("127.0.0.1", pLegacy));
+    assert.deepEqual(await legacyFollow(), { commentsOnly: false });
+    await new Promise((r) => setTimeout(r, 950));
+    assert.equal(legacyServer.listening, true);
+    await runCli("close", "--host", "127.0.0.1", "--port", String(pLegacy));
+  },
+);
+
+test(
+  "close with host-only or no filters right after socket files are emptied still stops running Readers",
+  { timeout: 10000 },
+  async (t) => {
+    const { dir, runtimeDir, runCli } = await isolatedEnv(t);
+    const file = dir + "/report.md";
+    fs.writeFileSync(file, "# Report\n\nEmptied sockets.");
+    const { closeReaders } =
+      await import("../../annotations/reader/control.mjs");
+
+    for (const hostFilter of ["127.0.0.1", undefined]) {
+      const p1 = await freePort();
+      const p2 = await freePort();
+      const s1 = serve(p1, "127.0.0.1", false, false, 10000);
+      const s2 = serve(p2, "127.0.0.1", false, false, 10000);
+      t.after(() => {
+        s1.close();
+        s2.close();
+      });
+      await Promise.all([once(s1, "listening"), once(s2, "listening")]);
+      await runCli(
+        "open",
+        file,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(p1),
+        "--no-browser",
+      );
+      await runCli(
+        "open",
+        file,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(p2),
+        "--no-browser",
+      );
+
+      // Empty only the socket files inside runtimeDir without removing runtimeDir itself.
+      for (const entry of fs.readdirSync(runtimeDir))
+        fs.rmSync(runtimeDir + "/" + entry, { force: true });
+
+      const closedCount = await closeReaders(hostFilter, undefined);
+      assert.equal(closedCount, 2);
+      assert.equal(s1.listening, false);
+      assert.equal(s2.listening, false);
+    }
   },
 );

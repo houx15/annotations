@@ -21,7 +21,13 @@ const cli = (args, input) => {
       "--port",
       String(port),
     ],
-    { env: { ...process.env, HOME: test.info().outputDir } },
+    {
+      env: {
+        ...process.env,
+        HOME: test.info().outputDir,
+        ANNOTATIONS_STATE_DIR: test.info().outputPath("state"),
+      },
+    },
   );
   child.child.stdin.end(input);
   return child.then(({ stdout }) => stdout.trim());

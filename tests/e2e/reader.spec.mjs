@@ -13,11 +13,19 @@ import {
   transaction,
 } from "../../annotations/lib/sidecar.mjs";
 const port = 19000 + (process.pid % 20000);
-let server;
+let server, stateDir, prevState;
 test.beforeAll(() => {
+  stateDir = fs.mkdtempSync(os.tmpdir() + "/reader-state-");
+  prevState = process.env.ANNOTATIONS_STATE_DIR;
+  process.env.ANNOTATIONS_STATE_DIR = stateDir;
   server = serve(port);
 });
-test.afterAll(() => server.close());
+test.afterAll(() => {
+  server.close();
+  if (prevState === undefined) delete process.env.ANNOTATIONS_STATE_DIR;
+  else process.env.ANNOTATIONS_STATE_DIR = prevState;
+  if (stateDir) fs.rmSync(stateDir, { recursive: true, force: true });
+});
 const cli = "annotations/bin/annotations.mjs";
 const auth = (url) => ({
   "x-annotations-key": new URLSearchParams(new URL(url).hash.slice(1)).get("k"),

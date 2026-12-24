@@ -16,10 +16,17 @@ import {
 
 function fixture(t) {
   const home = process.env.HOME;
+  const prevState = process.env.ANNOTATIONS_STATE_DIR;
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "tasks-")));
   process.env.HOME = dir;
+  process.env.ANNOTATIONS_STATE_DIR = path.join(
+    dir,
+    ".local/share/annotations",
+  );
   t.after(() => {
     process.env.HOME = home;
+    if (prevState === undefined) delete process.env.ANNOTATIONS_STATE_DIR;
+    else process.env.ANNOTATIONS_STATE_DIR = prevState;
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const file = path.join(dir, "Field notes #2 & 进度.md");

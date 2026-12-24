@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { once } from "node:events";
@@ -68,8 +70,16 @@ test("Host and Origin match only the selected listener", () => {
 
 test("CLI stays on loopback with --remote and honors --host over ANNOTATIONS_HOST", async (t) => {
   const port = 40000 + (process.pid % 10000);
+  const stateDir = fs.mkdtempSync(os.tmpdir() + "/ann-addr-");
+  const prevState = process.env.ANNOTATIONS_STATE_DIR;
+  process.env.ANNOTATIONS_STATE_DIR = stateDir;
   const server = serve(port);
-  t.after(() => server.close());
+  t.after(() => {
+    server.close();
+    if (prevState === undefined) delete process.env.ANNOTATIONS_STATE_DIR;
+    else process.env.ANNOTATIONS_STATE_DIR = prevState;
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  });
   await once(server, "listening");
   assert.equal(server.address().address, "127.0.0.1");
   const run = (host, ...args) =>
@@ -84,7 +94,13 @@ test("CLI stays on loopback with --remote and honors --host over ANNOTATIONS_HOS
         port,
         ...args,
       ],
-      { env: { ...process.env, ANNOTATIONS_HOST: host } },
+      {
+        env: {
+          ...process.env,
+          ANNOTATIONS_HOST: host,
+          ANNOTATIONS_STATE_DIR: stateDir,
+        },
+      },
     );
   const { stdout, stderr } = await run(undefined, "--remote");
   assert.match(stderr, /Private link/);

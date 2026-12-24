@@ -25,7 +25,13 @@ const cli = (...args) =>
       "--port",
       String(port),
     ],
-    { env: { ...process.env, HOME: test.info().outputDir } },
+    {
+      env: {
+        ...process.env,
+        HOME: test.info().outputDir,
+        ANNOTATIONS_STATE_DIR: test.info().outputPath("state"),
+      },
+    },
   );
 test.afterEach(async () => {
   await cli("close");

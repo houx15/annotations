@@ -12,9 +12,15 @@ import {
   transaction,
 } from "../../annotations/lib/sidecar.mjs";
 
-let address;
+let address, prevState;
+test.beforeEach(() => {
+  prevState = process.env.ANNOTATIONS_STATE_DIR;
+  process.env.ANNOTATIONS_STATE_DIR = test.info().outputPath("state");
+});
 test.afterEach(async () => {
   if (address) await closeReaders(address.host, address.port);
+  if (prevState === undefined) delete process.env.ANNOTATIONS_STATE_DIR;
+  else process.env.ANNOTATIONS_STATE_DIR = prevState;
 });
 async function setup(page, zh = false) {
   address = readerAddress("127.0.0.1", await readerPort());

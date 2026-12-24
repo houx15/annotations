@@ -4,7 +4,7 @@ import { edit } from "../lib/edit.mjs";
 import { guard } from "./access.mjs";
 import { taskBoard } from "./tasks.mjs";
 import { documents, resolveResults } from "./results.mjs";
-import { register } from "./control.mjs";
+import { registerWithNotice } from "./control.mjs";
 import {
   allowedRequest,
   loopback,
@@ -40,9 +40,9 @@ export async function open(
   const address = readerAddress(ip, port, allowUnsafeHost);
   verifyInterface(address);
   const { host, origin } = address;
-  const connect = () => register(address, file, commentsOnly);
-  let key = await connect();
-  if (key === null) {
+  const connect = () => registerWithNotice(address, file, commentsOnly);
+  let registration = await connect();
+  if (registration === null) {
     spawn(
       process.execPath,
       [
@@ -55,12 +55,14 @@ export async function open(
       { detached: true, stdio: "ignore" },
     ).unref();
     const deadline = Date.now() + 4000;
-    while (key === null && Date.now() < deadline) {
+    while (registration === null && Date.now() < deadline) {
       await delay(80);
-      key = await connect();
+      registration = await connect();
     }
   }
-  if (key === null) throw Error("Reader unavailable on " + origin);
+  if (registration === null) throw Error("Reader unavailable on " + origin);
+  const { body: key, notice } = registration;
+  if (notice) console.error(notice);
   console.error(
     commentsOnly
       ? `Comments only on ${origin}. Only this opened path and its linked results are visible. / 仅批注，只能查看所打开的文档或目录及其关联成果。`
@@ -230,22 +232,37 @@ export function serve(
   const streams = new Set(),
     files = new Set(),
     dirs = new Set(),
-    dirWatchers = new Map();
-  function watchDir(dir) {
-    if (dirWatchers.has(dir)) return;
+    follows = new Map();
+  function resolveOpened(input) {
+    if (!input || !fs.existsSync(input)) return null;
+    const file = fs.realpathSync(input);
+    const owners = [];
+    if (dirs.has(file)) owners.push(file);
+    else {
+      if (!/\.(md|html?)$/i.test(file) || !fs.statSync(file).isFile())
+        return null;
+      if (files.has(file)) owners.push(file);
+      for (const dir of dirs) {
+        const parts = path.relative(dir, file).split(path.sep);
+        if (
+          parts.length <= 13 &&
+          parts.every(
+            (part) => part && !part.startsWith(".") && part !== "node_modules",
+          ) &&
+          path.resolve(input) === file
+        )
+          owners.push(dir);
+      }
+    }
+    return owners.length ? { file, owners } : null;
+  }
+  function livePid(pid) {
+    if (!Number.isSafeInteger(pid) || pid <= 0) return false;
     try {
-      const watcher = fs.watch(dir, (_, name) => {
-        if (!name || name.endsWith(".annotations.json"))
-          authorize?.checkWaiters?.();
-      });
-      watcher.on("error", () => {
-        dirWatchers.delete(dir);
-        watcher.close();
-      });
-      watcher.unref?.();
-      dirWatchers.set(dir, watcher);
-    } catch {
-      /* Fallback polling still checks sidecars. */
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return error.code === "EPERM";
     }
   }
   function fileHasWaiter(root) {
@@ -258,48 +275,61 @@ export function serve(
     }
     return false;
   }
-  function dirHasWaiter(root, depth = 0) {
-    if (depth > 12) return false;
-    let entries;
-    try {
-      entries = fs.readdirSync(root, { withFileTypes: true });
-    } catch {
-      return false;
+  function followed(raw = "") {
+    const text = raw.trim();
+    if (!text) {
+      if (files.size || dirs.size)
+        follows.set("", { pid: null, at: Date.now() });
+      return;
     }
-    for (const entry of entries) {
-      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
-      const target = path.join(root, entry.name);
-      if (entry.isDirectory()) {
-        if (dirHasWaiter(target, depth + 1)) return true;
-      } else if (entry.isFile() && entry.name.endsWith(".annotations.json")) {
-        const docFile = target.slice(0, -".annotations.json".length);
-        if (/\.(md|html?)$/i.test(docFile) && fileHasWaiter(docFile))
-          return true;
-      }
-    }
-    return false;
+    const nl = text.indexOf("\n");
+    const pid = nl > 0 ? Number(text.slice(0, nl)) : null;
+    const target = nl > 0 ? text.slice(nl + 1) : text;
+    const resolved = resolveOpened(target);
+    if (!resolved || dirs.has(resolved.file)) return;
+    follows.set(resolved.file, {
+      pid: Number.isSafeInteger(pid) && pid > 0 ? pid : null,
+      at: Date.now(),
+    });
   }
   function waiting() {
     for (const file of files) if (fileHasWaiter(file)) return true;
-    for (const dir of dirs) if (dirHasWaiter(dir)) return true;
+    const nowMs = Date.now();
+    for (const [doc, info] of follows) {
+      if (nowMs - info.at >= 30000 || (info.pid && !livePid(info.pid))) {
+        follows.delete(doc);
+        continue;
+      }
+      if (!doc) {
+        if (files.size || dirs.size) return true;
+        follows.delete(doc);
+        continue;
+      }
+      if (
+        info.pid === process.pid &&
+        nowMs - info.at > 250 &&
+        !fileHasWaiter(doc)
+      ) {
+        follows.delete(doc);
+        continue;
+      }
+      if (resolveOpened(doc)) return true;
+      follows.delete(doc);
+    }
     return false;
   }
   function add(input) {
     const file = fs.realpathSync(input);
-    if (fs.statSync(file).isDirectory()) {
-      dirs.add(file);
-      watchDir(file);
-    } else {
+    if (fs.statSync(file).isDirectory()) dirs.add(file);
+    else {
       typeOf(file);
       files.add(file);
-      watchDir(path.dirname(file));
     }
     return file;
   }
   function clear() {
     for (const stream of streams) stream.end("event: ended\ndata: closed\n\n");
-    for (const watcher of dirWatchers.values()) watcher.close();
-    dirWatchers.clear();
+    follows.clear();
     files.clear();
     dirs.clear();
     assets.clear();
@@ -327,31 +357,19 @@ export function serve(
         return assets.serve(url, res, send, deny, (owners) =>
           authorize.allows(req, owners),
         );
-      if (url === "/client") return send(clientBundle(), "application/json");
-      if (url === "/open") return deny();
       const input = searchParams.get("file");
-      if (!input || !fs.existsSync(input)) return deny();
-      let file = fs.realpathSync(input);
-      const owners = [];
-      if (dirs.has(file)) owners.push(file);
-      else {
-        if (!/\.(md|html?)$/i.test(file) || !fs.statSync(file).isFile())
-          return deny();
-        if (files.has(file)) owners.push(file);
-        for (const dir of dirs) {
-          const parts = path.relative(dir, file).split(path.sep);
-          if (
-            parts.length <= 13 &&
-            parts.every(
-              (part) =>
-                part && !part.startsWith(".") && part !== "node_modules",
-            ) &&
-            path.resolve(input) === file
-          )
-            owners.push(dir);
+      if (url === "/client") {
+        if (input !== null) {
+          const opened = resolveOpened(input);
+          if (!opened || !authorize.allows(req, opened.owners)) return deny();
         }
+        return send(clientBundle(), "application/json");
       }
-      if (!owners.length || !authorize.allows(req, owners)) return deny();
+      if (url === "/open") return deny();
+      const opened = resolveOpened(input);
+      if (!opened || !authorize.allows(req, opened.owners)) return deny();
+      let { file } = opened;
+      const { owners } = opened;
       if (dirs.has(file) && url === "/events")
         return send("", "text/event-stream", 204);
       if (dirs.has(file) && url === "/state") return json(folder(file));
@@ -512,6 +530,7 @@ export function serve(
     pending: tasks.pending,
     poll: tasks.poll,
     waiting,
+    followed,
   });
   return server.listen(port, host);
 }

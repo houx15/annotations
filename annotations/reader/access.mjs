@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { tailnetIP } from "./address.mjs";
 import { listenControl } from "./control.mjs";
-import { documentKey, revokeKeys } from "./keys.mjs";
+import { resolveKey, revokeKeys } from "./keys.mjs";
 
 const read = (name) => fs.readFileSync(new URL(name, import.meta.url), "utf8");
 const unlock = read("unlock.js");
@@ -69,19 +69,24 @@ export function guard(
   const active = new Map();
   const matchesAny = (value) => {
     let ok = false;
-    for (const token of active.values())
-      if (matchesToken(value, token)) ok = true;
+    for (const { key } of active.values())
+      if (matchesToken(value, key)) ok = true;
     return ok;
   };
   let timer,
     waitTimer,
     control,
     waiting = false,
+    closing = false,
     stopped = false;
   const sockets = new Set();
+  function drop() {
+    closing = true;
+    active.clear();
+  }
   function scheduleIdle() {
     clearTimeout(timer);
-    if (stopped || waiting) return;
+    if (stopped || closing || waiting) return;
     timer = setTimeout(() => {
       if (syncWaiters()) return;
       const limit = options.taskIdleMs ?? 24 * 60 * 60 * 1000;
@@ -93,7 +98,7 @@ export function guard(
     }, idleMs);
   }
   function syncWaiters() {
-    if (stopped || !options.waiting) return false;
+    if (stopped || closing || !options.waiting) return false;
     const live = Boolean(options.waiting());
     if (live) {
       waiting = true;
@@ -110,9 +115,9 @@ export function guard(
   function stop() {
     if (stopped) return;
     stopped = true;
+    drop();
     clearTimeout(timer);
     clearInterval(waitTimer);
-    active.clear();
     clear();
     control?.close();
     if (server.listening) server.close();
@@ -135,23 +140,32 @@ export function guard(
       async (file) => {
         const registered = register(file);
         const target = typeof registered === "string" ? registered : file;
-        let token = active.get(target);
-        if (!token) {
-          token = await documentKey(
+        let entry = active.get(target);
+        if (!entry || !entry.saved) {
+          const resolved = await resolveKey(
             address,
             Boolean(options.commentsOnly),
             target,
           );
-          active.set(target, token);
+          if (entry && !resolved.saved)
+            entry = { ...entry, warning: resolved.warning };
+          else {
+            entry = resolved;
+            active.set(target, entry);
+          }
         }
         reset();
-        return token;
+        return { key: entry.key, warning: entry.warning };
       },
       stop,
       body,
       {
         ...options,
-        follow: syncWaiters,
+        drop,
+        follow: (payload) => {
+          options.followed?.(payload);
+          syncWaiters();
+        },
         revoke: () => revokeKeys(address.host, address.port),
         task:
           options.task &&
@@ -172,10 +186,15 @@ export function guard(
     reset();
   });
   async function authorize(req, res, url, send, deny) {
-    if (stopped || (address.tailnet && !tailnetIP(req.socket.remoteAddress)))
+    if (
+      stopped ||
+      closing ||
+      (address.tailnet && !tailnetIP(req.socket.remoteAddress))
+    )
       return deny();
     if (url === "/unlock" && req.method === "GET")
       return bootstrap(req, res, send, address.origin);
+    if (!active.size) return send("Reader starting", "text/plain", 503);
     if (!matchesAny(req.headers["x-annotations-key"])) {
       res.setHeader("X-Annotations-Expired", "1");
       if (url === "/" && req.method === "GET")
@@ -199,7 +218,7 @@ export function guard(
     const value = req.headers["x-annotations-key"];
     let ok = false;
     for (const target of targets)
-      if (matchesToken(value, active.get(target))) ok = true;
+      if (matchesToken(value, active.get(target)?.key)) ok = true;
     return ok;
   };
   authorize.checkWaiters = syncWaiters;

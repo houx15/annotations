@@ -5,7 +5,7 @@ import http from "node:http";
 import net from "node:net";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { revokeKeys } from "./keys.mjs";
+import { revokeKeys, savedEndpoints } from "./keys.mjs";
 
 function directoryInfo() {
   const dir =
@@ -72,9 +72,11 @@ function rawRequest(socketPath, path, file) {
                     : "Reader refused " + path),
               ),
             );
+          const rawNotice = res.headers["x-annotations-notice"];
           resolve({
             body: value,
             instance: res.headers["x-annotations-instance"],
+            notice: rawNotice ? decodeURIComponent(rawNotice) : "",
           });
         });
       },
@@ -102,13 +104,17 @@ async function request(socketPath, path, file, address) {
   return (await requestMeta(socketPath, path, file, address))?.body ?? null;
 }
 
-export const register = (address, file, commentsOnly = false) =>
-  request(
+export const registerWithNotice = (address, file, commentsOnly = false) =>
+  requestMeta(
     socketName(address),
     commentsOnly ? "/open-comments" : "/open-tasks",
     file,
     address,
   );
+
+export const register = async (address, file, commentsOnly = false) =>
+  (await registerWithNotice(address, file, commentsOnly))?.body ?? null;
+
 export async function taskRequest(address, payload) {
   const result = await request(
     socketName(address),
@@ -125,7 +131,8 @@ export async function taskRequest(address, payload) {
 
 // Probe capabilities without resetting idle time. Older Readers count
 // heartbeat-driven page refreshes as activity and cannot safely be followed.
-export function followReader(address) {
+export function followReader(address, file = "") {
+  const payload = file ? process.pid + "\n" + file : "";
   let expectedInstance,
     attached = false;
   return async () => {
@@ -134,7 +141,7 @@ export function followReader(address) {
         const response = await requestMeta(
           socketName(address),
           "/follow",
-          "",
+          payload,
           address,
         );
         if (response === null) return false;
@@ -190,32 +197,71 @@ export async function readyTasks(address, file, ids) {
 }
 
 export async function closeReaders(host, port) {
-  let count = 0;
-  if (host && port) {
-    if (await request(socketName({ host, port }), "/close", "", { host, port }))
-      count++;
-  } else {
+  const known = savedEndpoints(host, port);
+  let count = 0,
+    socketError,
+    revokeError = "";
+  const closedNames = new Set();
+
+  const tryClose = async (sockPath, addr, name) => {
+    const res = await requestMeta(sockPath, "/close", "", addr);
+    if (!res) return false;
+    if (res.notice) revokeError ||= res.notice;
+    if (name) closedNames.add(name);
+    count++;
+    return true;
+  };
+
+  try {
     const { dir, existed } = directoryInfo();
-    if (!existed) await delay(500);
-    const match = (name) =>
-      name.endsWith(".sock") &&
-      (!port || name.startsWith(port + "-")) &&
-      (!host || name.endsWith("-" + host + ".sock"));
-    let sockets = fs.readdirSync(dir).filter(match);
-    if (!sockets.length && port) {
-      if (
-        await request(socketName({ host: "127.0.0.1", port }), "/close", "", {
-          host: "127.0.0.1",
-          port,
-        })
-      )
-        count++;
-      sockets = [];
+    if (host && port) {
+      await tryClose(
+        dir + "/" + port + "-" + host + ".sock",
+        { host, port },
+        port + "-" + host + ".sock",
+      );
+    } else {
+      const match = (name) =>
+        name.endsWith(".sock") &&
+        (!port || name.startsWith(port + "-")) &&
+        (!host || name.endsWith("-" + host + ".sock"));
+      for (const ep of known) {
+        const name = ep.port + "-" + ep.host + ".sock";
+        await tryClose(dir + "/" + name, ep, name);
+      }
+      if (!existed) await delay(500);
+      let sockets = fs
+        .readdirSync(dir)
+        .filter((name) => match(name) && !closedNames.has(name));
+      if (!sockets.length && !count) {
+        if (port) {
+          const name = port + "-127.0.0.1.sock";
+          await tryClose(dir + "/" + name, { host: "127.0.0.1", port }, name);
+        } else {
+          await delay(500);
+          sockets = fs
+            .readdirSync(dir)
+            .filter((name) => match(name) && !closedNames.has(name));
+        }
+      }
+      for (const name of sockets)
+        await tryClose(dir + "/" + name, undefined, name);
     }
-    for (const name of sockets)
-      if (await request(dir + "/" + name, "/close")) count++;
+  } catch (error) {
+    socketError = error;
   }
-  await revokeKeys(host, port);
+
+  try {
+    revokeKeys(host, port);
+  } catch (error) {
+    revokeError ||= error.message;
+  }
+
+  if (socketError)
+    throw Error(
+      socketError.message + "; cannot check or stop running Readers.",
+    );
+  if (revokeError) console.error(revokeError);
   return count;
 }
 
@@ -224,7 +270,7 @@ export function listenControl(
   open,
   close,
   body,
-  { commentsOnly = false, task, poll, follow, revoke } = {},
+  { commentsOnly = false, task, poll, follow, revoke, drop } = {},
 ) {
   const instance = randomUUID();
   let control = null,
@@ -245,10 +291,19 @@ export function listenControl(
             .end(
               "Reader mode differs. Use another port or close this listener first.",
             );
-        return res.end(await open(await body(req)));
+        const result = await open(await body(req));
+        if (result && typeof result === "object") {
+          if (result.warning)
+            res.setHeader(
+              "X-Annotations-Notice",
+              encodeURIComponent(result.warning),
+            );
+          return res.end(result.key);
+        }
+        return res.end(result);
       }
       if (req.method === "POST" && req.url === "/follow") {
-        follow?.();
+        follow?.(await body(req));
         return res.end(JSON.stringify({ commentsOnly }));
       }
       if (req.method === "POST" && req.url === "/ready" && poll) {
@@ -269,7 +324,18 @@ export function listenControl(
         }
       }
       if (req.method === "POST" && req.url === "/close") {
-        await revoke?.();
+        drop?.();
+        setImmediate(close);
+        let warning = "";
+        try {
+          await revoke?.();
+        } catch (error) {
+          warning =
+            error?.message ||
+            "Could not delete saved Reader keys; check permissions on the state folder.";
+        }
+        if (warning)
+          res.setHeader("X-Annotations-Notice", encodeURIComponent(warning));
         return res.end("closed", close);
       }
     } catch {
