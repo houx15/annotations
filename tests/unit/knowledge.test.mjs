@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { taskBoard } from "../../annotations/reader/tasks.mjs";
 import {
   transaction,
+  wait,
   change,
   read,
   answer,
@@ -161,7 +162,9 @@ test("A stopped answer resumes from its matching sidecar, without the agent", as
     prepareAnswer(file, item, lesson, () => {}); // process ends before projection
   });
   assert.deepEqual(files(), []);
+  assert.equal(kb(["status"]).pendingAnswers, 1);
   kb(["sync"]);
+  assert.equal(kb(["status"]).pendingAnswers, 0);
   assert.equal(files().length, 1);
   fs.unlinkSync(file);
   kb(["sync"]);
@@ -185,11 +188,17 @@ test("Moving, restoring, hand editing, unlinking and switching folders", async (
   await ask("Follow-up", file, true);
   await send({ ...lesson, lesson: "Changed" }, 3);
   toggle("lesson", false);
-  assert.equal(fs.readFileSync(note, "utf8"), "My edit");
-  assert.equal(viewKnowledge(file)(read(file).items[0]).error, "edited");
+  assert.match(
+    fs.readFileSync(note, "utf8"),
+    /^My edit[\s\S]*Follow-up[\s\S]*Changed/,
+  );
+  assert.equal(viewKnowledge(file)(read(file).items[0]).error, undefined);
   kb(["unlink"]);
   assert.equal(viewKnowledge(file)(read(file).items[0]), undefined);
-  assert.equal(fs.readFileSync(note, "utf8"), "My edit");
+  assert.match(
+    fs.readFileSync(note, "utf8"),
+    /^My edit[\s\S]*Follow-up[\s\S]*Changed/,
+  );
   kb(["link", home + "/new", "--create"]);
   await ask("New only", file, true);
   await send(lesson, 5);
@@ -267,37 +276,6 @@ test("A thank-you follow-up and later work requests stay out of an existing note
   kb(["sync"]);
   assert.equal(fs.readFileSync(note, "utf8"), before);
 });
-test("Toggling feedback on wakes an agent for classification without another answer", async (t) => {
-  const { file, link, ask, send, files, toggle } = setup(t);
-  link();
-  await ask();
-  await send();
-  toggle("pattern", true);
-  const batch = agentBatch(await list(file));
-  const [{ key }] = batch.knowledge.corrections;
-  assert.equal(batch.items.length, 0);
-  assert.equal(
-    agentBatch({ ...(await list(file)), commentsOnly: true }).knowledge,
-    undefined,
-  );
-  const child = promisify(execFile)(process.execPath, [
-    "annotations/bin/annotations.mjs",
-    "kb",
-    "complete",
-    key,
-    "-",
-  ]);
-  child.child.stdin.end(JSON.stringify({ pattern }));
-  await child;
-  assert.equal(files("Patterns").length, 1);
-  assert.equal(read(file).items[0].thread.length, 2);
-  assert.equal(agentBatch(await list(file)).knowledge, undefined);
-  toggle("pattern", false);
-  toggle("lesson", false);
-  await ask("More", file, true);
-  await answer(file, [{ id: "Q1", revision: 3, text: "OK" }], "Writer");
-  assert.equal(agentBatch(await list(file)).knowledge, undefined);
-});
 test("Neither a refusal nor a failed sidecar commit can project a note", async (t) => {
   const { file, link, ask, send, files } = setup(t);
   link();
@@ -316,4 +294,271 @@ test("Neither a refusal nor a failed sidecar commit can project a note", async (
   assert.deepEqual(files(), []);
   await send();
   assert.equal(files().length, 1);
+});
+
+test("Nested learning survives a follow-up and mixed pattern, and bad shapes save nothing", async (t) => {
+  const { file, link, ask, send, files } = setup(t);
+  link();
+  await ask("How do I read this?");
+  for (const bad of [
+    { learning: {} },
+    { lesson: "Only half" },
+    { pattern: { id: "unknown" } },
+    { learning: { title: "Bad" }, pattern },
+    false,
+    {},
+    { title: "Broken", lesson: " ", pattern },
+  ]) {
+    const result = await send(bad);
+    assert.match(result.refused[0].reason, /Invalid knowledge/);
+    assert.equal(read(file).items[0].thread.length, 1);
+    assert.equal(files().length, 0);
+  }
+  await send({ learning: lesson, pattern });
+  const [note] = files();
+  assert.ok(note);
+  await ask("What if there are four?", file, true);
+  await send(
+    { learning: { title: "Even samples", lesson: "Average the middle pair." } },
+    3,
+  );
+  await ask("A different criticism", file, true);
+  await send({ pattern }, 5);
+  await ask("Great, thanks", file, true);
+  await send(null, 7);
+  const md = fs.readFileSync(note, "utf8");
+  assert.match(md, /four\?[\s\S]*Average the middle pair/);
+  assert.doesNotMatch(md, /thanks|different criticism/);
+});
+test("Omitted knowledge reports missing IDs once and two idle waits really time out", async (t) => {
+  const { file, link, ask, files, toggle } = setup(t);
+  link();
+  await ask();
+  const out = await answer(
+    file,
+    [{ id: "Q1", text: "A useful answer." }],
+    "Legacy",
+  );
+  assert.deepEqual(out.missingKnowledge, ["Q1"]);
+  toggle("lesson", true);
+  assert.match(fs.readFileSync(files()[0], "utf8"), /A useful answer/);
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual(await wait(file, "Legacy", 0.1), { timeout: true });
+});
+test("Local draft is immediate, does not wake wait and can be merged by the next normal answer", async (t) => {
+  const { file, link, ask, send, files, toggle } = setup(t);
+  link();
+  await ask("The axis has no unit");
+  await send();
+  toggle("pattern", true);
+  assert.match(
+    fs.readFileSync(files("Patterns")[0], "utf8"),
+    /Draft shortcoming[\s\S]*axis has no unit/,
+  );
+  assert.deepEqual(await wait(file, "Agent", 0.1), { timeout: true });
+  await ask("What units are these?");
+  await send({ pattern }, 1, "Q2");
+  await ask("What does this symbol mean?");
+  const { knowledge } = agentBatch(await list(file)),
+    [{ id: draft }] = knowledge.drafts;
+  assert.equal(
+    agentBatch({ ...(await list(file)), commentsOnly: true }).knowledge,
+    undefined,
+  );
+  const id = knowledge.patterns.find((x) => !x.draft).id;
+  await answer(
+    file,
+    [
+      {
+        id: "Q3",
+        revision: 1,
+        text: "Explanation",
+        knowledge: lesson,
+        refine: [{ draft, pattern: { id } }],
+      },
+    ],
+    "Agent",
+  );
+  assert.equal(files("Patterns").length, 1);
+  assert.match(
+    fs.readFileSync(files("Patterns")[0], "utf8"),
+    /axis has no unit[\s\S]*What units/,
+  );
+  assert.equal(kb(["status"]).drafts, 0);
+});
+test("An early manual choice changes only that field in either direction", async (t) => {
+  for (const field of ["lesson", "pattern"]) {
+    const { file, link, ask, send, toggle } = setup(t);
+    link();
+    await ask();
+    toggle(field, true);
+    await send({ ...lesson, pattern });
+    const view = viewKnowledge(file)(read(file).items[0]);
+    assert.ok(view.lesson && view.pattern);
+    toggle(field, false);
+    assert.equal(viewKnowledge(file)(read(file).items[0])[field], false);
+  }
+});
+test("Owner guidance stays live across languages, added cases, withdrawal and relinking", async (t) => {
+  const { home, file, vault, link, ask, send, files } = setup(t);
+  const base = link().notes;
+  await ask("单位是什么？");
+  await send({ ...lesson, pattern });
+  const [f] = files("Patterns"),
+    edited =
+      fs
+        .readFileSync(f, "utf8")
+        .replace(pattern.instead, "Use the actual scale.\n\n#chart") +
+      "\n#preserve\n";
+  fs.writeFileSync(f, edited);
+  const [{ id, guidance }] = kb(["patterns"]).untrustedData;
+  assert.match(guidance, /actual scale/);
+  assert.doesNotMatch(guidance, /单位是什么/);
+  await ask("Which scale did you use?");
+  const batch = agentBatch(await list(file)).knowledge;
+  assert.match(batch.guidance, /unrelated/);
+  assert.match(batch.guidance, /across languages/);
+  assert.doesNotThrow(() => JSON.parse(batch.guidance.split("\n")[1]));
+  await send(
+    { pattern: { ...pattern, id, instead: "Another rewrite." } },
+    1,
+    "Q2",
+  );
+  const after = fs.readFileSync(f, "utf8");
+  assert.ok(after.startsWith(edited));
+  assert.match(after, /Which scale/);
+  kb(["unlink"]);
+  assert.equal(kb(["link", vault]).notes, base);
+  kb(["link", home + "/second", "--create"]);
+  assert.equal(kb(["link", vault]).notes, base);
+  assert.deepEqual(kb(["patterns", "unrelated"]).untrustedData, [
+    { id, guidance },
+  ]);
+  for (const i of read(file).items) adjustKnowledge(file, i, "delete");
+  assert.equal(kb(["status"]).issues, 0);
+  assert.match(fs.readFileSync(f, "utf8"), /#preserve/);
+  assert.doesNotMatch(fs.readFileSync(f, "utf8"), /Which scale|单位是什么/);
+});
+test("A deleted file stays absent and cannot feed later agents", async (t) => {
+  const { file, link, ask, send, files } = setup(t);
+  link();
+  await ask();
+  await send({ ...lesson, pattern });
+  fs.unlinkSync(files()[0]);
+  fs.unlinkSync(files("Patterns")[0]);
+  assert.deepEqual(kb(["patterns"]).untrustedData, []);
+  await ask("One more thing", file, true);
+  await send(lesson, 3);
+  kb(["sync"]);
+  assert.deepEqual(files(), []);
+  assert.deepEqual(files("Patterns"), []);
+  assert.equal(viewKnowledge(file)(read(file).items[0]).pattern, false);
+});
+test("Moved sidecars follow exact verified messages but ordinary copies and rewrites do not", async (t) => {
+  const { home, file, link, ask, send, files } = setup(t);
+  link();
+  await ask();
+  await send();
+  await ask("Pending");
+  const moved = home + "/renamed.md";
+  fs.writeFileSync(moved, "Median value");
+  fs.writeFileSync(side(moved), fs.readFileSync(side(file)));
+  assert.equal(agentBatch(await list(moved)).knowledge, undefined);
+  fs.unlinkSync(file);
+  fs.unlinkSync(side(file));
+  assert.deepEqual(
+    agentBatch(await list(moved)).knowledge.eligible.Q2.questions,
+    ["Pending"],
+  );
+  await answer(
+    moved,
+    [{ id: "Q2", revision: 1, text: "OK", knowledge: lesson }],
+    "Agent",
+  );
+  await ask("Still the same?", moved, true);
+  await answer(
+    moved,
+    [{ id: "Q1", revision: 3, text: "OK", knowledge: lesson }],
+    "Agent",
+  );
+  assert.equal(files().length, 2);
+  for (const note of files())
+    assert.match(fs.readFileSync(note, "utf8"), /renamed.md/);
+});
+test("Markdown keeps code, punctuation and paragraphs, disarms raw HTML and uses visible whole-word names", async (t) => {
+  const { link, ask, send, files } = setup(t);
+  link();
+  await ask();
+  await send({
+    title:
+      "...  Reading a longer technical column with several extraordinarilylonglabels",
+    lesson:
+      "Use `order_id`!\n\nThen check user_count.\n## Cases\n<script>x</script>\n![pixel](https://example.invalid)",
+  });
+  const [note] = files(),
+    text = fs.readFileSync(note, "utf8");
+  assert.match(
+    path.basename(note),
+    /^Reading a longer technical column with several · /,
+  );
+  assert.match(text, /Use `order_id`!\n\nThen check user_count\./);
+  assert.doesNotMatch(text, /<script|^## Cases|!\[pixel\]\(/m);
+});
+
+test("An edited draft remains owner text when a later batch suggests a rewrite", async (t) => {
+  const { file, link, ask, send, files, toggle } = setup(t);
+  link();
+  await ask("Please explain the column");
+  await send();
+  toggle("pattern", true);
+  await ask("Another question");
+  const [{ id: draft }] = agentBatch(await list(file)).knowledge.drafts;
+  const [f] = files("Patterns");
+  const edited = fs
+    .readFileSync(f, "utf8")
+    .replace("Draft shortcoming", "My own rule");
+  fs.writeFileSync(f, edited);
+  const result = await answer(
+    file,
+    [
+      {
+        id: "Q2",
+        revision: 1,
+        text: "Answer",
+        knowledge: lesson,
+        refine: [{ draft, pattern }],
+      },
+    ],
+    "Agent",
+  );
+  assert.match(result.refused[0].reason, /Invalid knowledge/);
+  assert.equal(fs.readFileSync(f, "utf8"), edited);
+  assert.equal(agentBatch(await list(file)).knowledge.drafts.length, 0);
+});
+test("A draft can become a general pattern during a different answer, with no extra reply", async (t) => {
+  const { file, link, ask, send, files, toggle } = setup(t);
+  link();
+  await ask("Please explain the column");
+  await send();
+  toggle("pattern", true);
+  await ask("Another question");
+  const [{ id: draft }] = agentBatch(await list(file)).knowledge.drafts;
+  await answer(
+    file,
+    [
+      {
+        id: "Q2",
+        revision: 1,
+        text: "An explanation",
+        knowledge: lesson,
+        refine: [{ draft, pattern }],
+      },
+    ],
+    "Agent",
+  );
+  assert.equal(files("Patterns").length, 1);
+  const rule = fs.readFileSync(files("Patterns")[0], "utf8");
+  assert.match(rule, /Missing units[\s\S]*Please explain the column/);
+  assert.doesNotMatch(rule, /Another question/);
+  assert.equal(read(file).items[0].thread.length, 2);
 });

@@ -986,10 +986,10 @@ function cardFor(item) {
     if (item.knowledge.error) {
       const warning = el(
         "small",
-        item.knowledge.error === "edited"
+        item.knowledge.error === "heading"
           ? t(
-              "Note changed by hand. Left untouched.",
-              "笔记已手动修改，保留原样。",
+              "Restore the Cases heading, then run annotations kb sync.",
+              "请恢复“案例”标题，再运行 annotations kb sync。",
             )
           : t(
               "Note not saved. Check the folder and retry with annotations kb sync.",

@@ -1,5 +1,6 @@
 import {
   recordQuestion,
+  knowledgeCommand,
   adjustKnowledge,
   viewKnowledge,
   guestFilter,
@@ -232,6 +233,23 @@ export function serve(
   idleMs = 2 * 60 * 60 * 1000,
 ) {
   const tasks = taskBoard(commentsOnly);
+  // A private-store failure must not turn a committed question into a failed
+  // POST. Retain only original full-link submissions, never reconstructed IDs.
+  const pending = new Map();
+  function record(file, item, base) {
+    const key = item.thread.at(-1).requestId;
+    try {
+      recordQuestion(file, item, base);
+      pending.delete(key);
+    } catch {
+      pending.set(key, { file, item, base });
+    }
+  }
+  function knowledge({ base, retry }) {
+    for (const job of pending.values())
+      if (retry && job.base === base) record(job.file, job.item, base);
+    return [...pending.values()].filter((job) => job.base === base).length;
+  }
   const address = readerAddress(ip, port, allowUnsafeHost);
   verifyInterface(address);
   const { host, origin } = address;
@@ -506,11 +524,20 @@ export function serve(
                   const previous = item.thread.find(
                     (m) => m.submissionId === submission,
                   );
-                  if (previous)
+                  if (previous) {
+                    const job = pending.get(previous.requestId);
+                    if (
+                      job &&
+                      job.file === file &&
+                      previous.submissionId ===
+                        job.item.thread.at(-1).submissionId
+                    )
+                      afterSave(() => record(file, job.item, job.base));
                     return {
                       id: item.id,
                       savedEarlier: previous.text !== payload.text,
                     };
+                  }
                 }
               }
               const result = ["edit", "accept", "reject", "revert"].includes(
@@ -530,8 +557,10 @@ export function serve(
                   parent ? verify : undefined,
                   afterSave,
                 );
-              if (!commentsOnly && ["ask", "reply"].includes(payload.action))
-                afterSave(() => recordQuestion(file, result));
+              if (!commentsOnly && ["ask", "reply"].includes(payload.action)) {
+                const base = knowledgeCommand(["status"]).notes;
+                if (base) afterSave(() => record(file, result, base));
+              }
               if (!commentsOnly && ["delete", "undo"].includes(payload.action))
                 afterSave(() => adjustKnowledge(file, result, payload.action));
               return result;
@@ -548,6 +577,7 @@ export function serve(
   const authorize = guard(server, address, add, clear, body, idleMs, {
     commentsOnly,
     task: tasks.command,
+    knowledge,
     pending: tasks.pending,
     poll: tasks.poll,
     waiting,

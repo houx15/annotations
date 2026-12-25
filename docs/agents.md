@@ -90,6 +90,10 @@ Only when a `wait` or `list --json` batch has `knowledge`, use its verified ques
 ]
 ```
 
-Omit `pattern` for learning alone. For feedback alone supply just `pattern`. Use `{"pattern":{"id":"…"}}` to add evidence to an existing pattern. Use `"knowledge":null` for a thank-you or a plain request for work. Handle any `corrections` with `annotations kb complete KEY -` and the knowledge object on stdin. Do not reply to the thread again.
+Omit `pattern` for learning alone. For feedback alone supply just `pattern`. Use `{"pattern":{"id":"…"}}` to add evidence to an existing pattern. Use `"knowledge":null` for a thank-you or a plain request for work. The nested form `{"learning":{"title":"…","lesson":"…"}}` also works inside `knowledge`. A malformed object refuses that answer. A missing field returns `missingKnowledge` without waking another agent.
 
-只学知识时省略 `pattern`，只指出模型不足时只填 `pattern`，用 `{"pattern":{"id":"…"}}` 追加实例。致谢或单纯派活用 `"knowledge":null`。若有 `corrections`，用 `annotations kb complete KEY -` 从标准输入提交知识对象，不要重复回答。
+Write reusable guidance for an unrelated document. Keep names, examples and codes in the evidence. Reuse the same pattern ID across languages. Supply all four fields alongside the ID to broaden a generated rule. Owner edits take precedence. When the batch includes drafts, add `"refine":[{"draft":"draft ID","pattern":{"id":"existing ID"}}]` beside `knowledge` on one answer to merge, or supply four pattern fields to replace the draft. Run `annotations kb patterns` to retrieve all current guidance above the cases headings. Optional task text does not filter the result.
+
+只学知识时省略 `pattern`，只指出模型不足时只填 `pattern`，用 `{"pattern":{"id":"…"}}` 追加实例。致谢或单纯派活用 `"knowledge":null`。学习内容也可以嵌套在 `knowledge.learning` 中。格式有误时该条回答不会保存。遗漏字段会返回 `missingKnowledge`，不会唤醒智能体。
+
+经验要能用于下一篇无关文档，具体名称、例子和代号只放在案例里。中英文遇到同一问题，沿用已有 ID。提供 ID 和完整的四个字段可扩充原有表述，用户的手改优先。如有草稿，可在一条回答的 `knowledge` 同级添加 `refine`，指定草稿 ID 和目标模式 ID 合并，或提供完整的四个字段改写草稿。`annotations kb patterns` 返回案例标题上方的全部经验，可选任务描述不筛选结果。

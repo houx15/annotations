@@ -1,4 +1,4 @@
-import { prepareAnswer, needsCorrection } from "./knowledge.mjs";
+import { prepareAnswer } from "./knowledge.mjs";
 import { occurrences } from "./text.mjs";
 import { suggestionRange } from "./range.mjs";
 import fs from "node:fs";
@@ -79,6 +79,20 @@ function beforeExport(source, patches) {
   return original + source.slice(original.length + offset);
 }
 
+// Both stores use short transactions. Only contention is retryable.
+export function tryLock(file) {
+  try {
+    fs.writeFileSync(file, String(process.pid), { flag: "wx", mode: 0o600 });
+    return true;
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    const info = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (info && Date.now() - info.mtimeMs > 10000)
+      fs.rmSync(file, { force: true });
+    return false;
+  }
+}
+
 // All mutations are synchronous while holding the lock. Never commit a cached snapshot.
 export async function transaction(
   file,
@@ -87,18 +101,7 @@ export async function transaction(
 ) {
   typeOf(file);
   const lock = side(file) + ".lock";
-  while (true) {
-    try {
-      fs.writeFileSync(lock, String(process.pid), { flag: "wx" });
-      break;
-    } catch (e) {
-      if (e.code !== "EEXIST") throw e;
-      const stat = fs.lstatSync(lock, { throwIfNoEntry: false });
-      if (stat && Date.now() - stat.mtimeMs > 10000)
-        fs.rmSync(lock, { force: true });
-      else await delay(8 + Math.random() * 12);
-    }
-  }
+  while (!tryLock(lock)) await delay(8 + Math.random() * 12);
   try {
     verify?.();
     const data = read(file),
@@ -292,6 +295,7 @@ export function answer(file, answers, agent) {
   }
   return transaction(file, (data, source, doc, disk, afterSave) => {
     const answered = [],
+      missingKnowledge = [],
       refused = [];
     for (const {
       id,
@@ -301,6 +305,7 @@ export function answer(file, answers, agent) {
       sources = [],
       suggestion,
       knowledge,
+      refine,
     } of answers) {
       const i = data.items.find((i) => i.id === id && !i.deleted);
       if (i?.status !== "open") {
@@ -345,7 +350,14 @@ export function answer(file, answers, agent) {
           : null,
         at: now(),
       });
-      prepareAnswer(file, i, knowledge, afterSave);
+      try {
+        if (prepareAnswer(file, i, knowledge, afterSave, refine))
+          missingKnowledge.push(id);
+      } catch (error) {
+        i.thread.pop();
+        refused.push({ id, reason: error.message });
+        continue;
+      }
       i.status = "answered";
       answered.push(id);
     }
@@ -363,7 +375,11 @@ export function answer(file, answers, agent) {
       else if (data.items.some(openQuestion))
         data.handoff = { agent, heartbeat: now() };
     }
-    return { answered, refused };
+    return {
+      answered,
+      refused,
+      ...(missingKnowledge.length ? { missingKnowledge } : {}),
+    };
   });
 }
 export function stats(data) {
@@ -478,14 +494,6 @@ export async function wait(file, agent, seconds, ready, alive) {
             return { ...batch, ...mode, ready: tasks };
           }
         }
-        if (
-          !mode.commentsOnly &&
-          needsCorrection(target) &&
-          !data.items.some(
-            (i) => i.thread.at(-1)?.commentsOnly && openQuestion(i),
-          )
-        )
-          return { ...(await list(target, false, verify, agent)), ...mode };
         if (
           available(data, agent).some(
             (i) => Date.now() - Date.parse(i.thread.at(-1).at) >= 2000,

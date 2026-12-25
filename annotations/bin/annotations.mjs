@@ -50,7 +50,17 @@ async function run() {
       params.some((p) => p.startsWith("--host="))
     )
       throw Error("Use --host <ip> with a space");
-    if (command === "kb") return print(knowledgeCommand(params));
+    if (command === "kb") {
+      const result = knowledgeCommand(params);
+      if (result.linked && ["status", "sync"].includes(input)) {
+        const { pendingQuestions } = await import("../reader/control.mjs");
+        result.pendingQuestions = await pendingQuestions(
+          result.notes,
+          input === "sync",
+        );
+      }
+      return print(result);
+    }
     if (!input && command !== "close")
       throw Error(
         "Usage: annotations open|close|list|task|answer|wait|stats|export|clean [file]",

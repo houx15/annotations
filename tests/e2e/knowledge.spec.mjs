@@ -1,5 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { once } from "node:events";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
 import fs from "node:fs";
 import path from "node:path";
 import { readerPort } from "./port.mjs";
@@ -12,13 +15,19 @@ import {
   agentBatch,
 } from "../../annotations/lib/knowledge.mjs";
 const links = [];
-let previous;
+let previous, runtime, originalRuntime;
 test.beforeEach(() => {
+  originalRuntime = process.env.ANNOTATIONS_RUNTIME_DIR;
+  runtime = fs.mkdtempSync("/tmp/kb-test-");
+  process.env.ANNOTATIONS_RUNTIME_DIR = runtime;
   previous = process.env.ANNOTATIONS_STATE_DIR;
   process.env.ANNOTATIONS_STATE_DIR = test.info().outputPath("state");
 });
 test.afterEach(async () => {
   for (const a of links.splice(0)) await closeReaders(a.host, a.port);
+  fs.rmSync(runtime, { recursive: true, force: true });
+  if (originalRuntime === undefined) delete process.env.ANNOTATIONS_RUNTIME_DIR;
+  else process.env.ANNOTATIONS_RUNTIME_DIR = originalRuntime;
   if (previous === undefined) delete process.env.ANNOTATIONS_STATE_DIR;
   else process.env.ANNOTATIONS_STATE_DIR = previous;
 });
@@ -101,7 +110,6 @@ for (const zh of [false, true])
         });
       };
       await check(false, false);
-      await shot("waiting");
       const knowledge = {
         title: "Visit growth",
         lesson: "Divide the increase by the initial count.",
@@ -127,20 +135,15 @@ for (const zh of [false, true])
         "Writer",
       );
       await check(true, true);
-      await shot("both");
       await toggles.nth(1).click();
       await check(true, false);
-      await shot("learning");
       await toggles.nth(0).click();
       await check(false, false);
-      await shot("neither");
       await toggles.nth(1).click();
       await check(false, true);
-      await shot("pattern");
       fs.renameSync(vault, vault + "-away");
       await toggles.nth(0).click();
       await expect(page.locator(".knowledge-error")).toBeVisible();
-      await shot("unavailable");
       fs.renameSync(vault + "-away", vault);
       kb(["sync"]);
       await page.reload();
@@ -150,8 +153,20 @@ for (const zh of [false, true])
         note = path.join(dir, fs.readdirSync(dir)[0]);
       fs.appendFileSync(note, "My edits");
       await toggles.nth(0).click();
-      await expect(page.locator(".knowledge-error")).toBeVisible();
-      await shot("edited");
+      await check(false, true);
+      await expect(page.locator(".knowledge-error")).toHaveCount(0);
+      await shot("owner-edit-preserved");
+      const patternDir = path.join(vault, "Annotations", "Patterns"),
+        patternFile = path.join(patternDir, fs.readdirSync(patternDir)[0]);
+      fs.writeFileSync(
+        patternFile,
+        "# Owner title\n\nAn edited header without a case section.\n",
+      );
+      await toggles.nth(1).click();
+      await expect(page.locator(".knowledge-error")).toContainText(
+        zh ? "案例" : "Cases",
+      );
+      await shot("missing-cases");
       expect(fs.readFileSync(note, "utf8")).toContain("My edits");
       kb(["unlink"]);
       await page.reload();
@@ -200,4 +215,65 @@ test("Guest comments, folders and requests have no knowledge access", async ({
     await request.get(endpoint("state", file), { headers })
   ).text();
   expect(state).not.toMatch(/knowledge|Secret|Private note/);
+});
+test("A failed private write leaves the full Reader question saved. Retry and sync use only live receipts", async ({
+  page,
+  request,
+}) => {
+  const file = test.info().outputPath("Failures.md");
+  fs.writeFileSync(file, "# Report\n\nA short paragraph.");
+  kb(["link", test.info().outputPath("notes"), "--create"]);
+  const { address, key, url } = await start(file);
+  await page.goto(url);
+  const cli = async (op) =>
+    JSON.parse(
+      (
+        await promisify(execFile)(process.execPath, [
+          "annotations/bin/annotations.mjs",
+          "kb",
+          op,
+        ])
+      ).stdout,
+    );
+  const write = fs.writeFileSync,
+    lock = path.join(process.env.ANNOTATIONS_STATE_DIR, "knowledge.json.lock");
+  let post;
+  page.on("request", (req) => {
+    if (req.url().includes("/change?")) post = req.postDataJSON();
+  });
+  for (const op of ["retry", "sync"]) {
+    try {
+      fs.writeFileSync = function (target, ...args) {
+        if (target === lock)
+          throw Object.assign(Error("No space"), { code: "ENOSPC" });
+        return write(target, ...args);
+      };
+      await ask(page, "Saved despite failure " + op);
+      expect((await cli("status")).pendingQuestions).toBe(1);
+      await expect(page.locator("#toast")).toBeHidden();
+    } finally {
+      fs.writeFileSync = write;
+    }
+    if (op === "retry") {
+      const result = await request.post(
+        address.origin +
+          "/change?file=" +
+          encodeURIComponent(fs.realpathSync(file)),
+        {
+          headers: { origin: address.origin, "x-annotations-key": key },
+          data: post,
+        },
+      );
+      expect(result.ok()).toBe(true);
+    } else expect((await cli("sync")).pendingQuestions).toBe(0);
+    expect((await cli("status")).pendingQuestions).toBe(0);
+    const count = op === "retry" ? 1 : 2;
+    expect(read(file).items.length).toBe(count);
+    expect(
+      Object.keys(
+        agentBatch({ document: fs.realpathSync(file), items: read(file).items })
+          .knowledge.eligible,
+      ),
+    ).toHaveLength(count);
+  }
 });

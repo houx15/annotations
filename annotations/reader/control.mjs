@@ -49,7 +49,11 @@ function rawRequest(socketPath, path, file) {
         method: "POST",
         agent: false,
         signal: AbortSignal.timeout(
-          path === "/task" ? 15000 : path === "/follow" ? 5000 : 1500,
+          ["/task", "/knowledge"].includes(path)
+            ? 15000
+            : path === "/follow"
+              ? 5000
+              : 1500,
         ),
       },
       (res) => {
@@ -252,12 +256,31 @@ export async function closeReaders(host, port) {
   return count;
 }
 
+// Only the local CLI may inspect a live Reader's unsaved receipt count.
+export async function pendingQuestions(base, retry) {
+  const dir = directory();
+  const payload = JSON.stringify({ base, retry });
+  const sockets = fs.readdirSync(dir).filter((name) => name.endsWith(".sock"));
+  const counts = await Promise.all(
+    sockets.map(async (name) => {
+      try {
+        return (
+          Number(await request(dir + "/" + name, "/knowledge", payload)) || 0
+        );
+      } catch {
+        return 0;
+      } // A closed or older Reader has no queue.
+    }),
+  );
+  return counts.reduce((a, b) => a + b, 0);
+}
+
 export function listenControl(
   address,
   open,
   close,
   body,
-  { commentsOnly = false, task, poll, follow, revoke, drop } = {},
+  { commentsOnly = false, task, poll, follow, revoke, drop, knowledge } = {},
 ) {
   const instance = randomUUID();
   let control = null,
@@ -289,6 +312,13 @@ export function listenControl(
         }
         return res.end(result);
       }
+      if (
+        req.method === "POST" &&
+        req.url === "/knowledge" &&
+        knowledge &&
+        !commentsOnly
+      )
+        return res.end(String(knowledge(JSON.parse(await body(req)))));
       if (req.method === "POST" && req.url === "/follow") {
         follow?.(await body(req));
         return res.end(JSON.stringify({ commentsOnly }));

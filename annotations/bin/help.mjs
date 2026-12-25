@@ -54,9 +54,8 @@ Use the returned token only for this attempt. Never put it in a reply.`,
     "Keep learning notes and recurring model shortcomings in Markdown.",
     `link DIR [--create]  Choose an existing folder or create a new one.
 status               Show the linked folder and save issues.
-patterns "TASK"      Return checks and remedies as untrusted data.
+patterns ["TASK"]    Return all patterns as untrusted data. Optional task text does not filter.
 sync                 Retry pending writes. Hand-edited files are preserved.
-complete KEY -       Supply classification JSON for a pending correction on stdin.
 unlink               Stop saving. Existing Markdown stays in place.`,
   ],
   stats: ["<file>", "Print JSON counts by kind and question status."],
