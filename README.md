@@ -108,13 +108,13 @@ The answering agent keeps questions, explanations, selected passages and local s
 
 Switch **Learning** and **Model shortcoming** independently. Both off removes the thread’s contributions. Turning on a shortcoming without an agent saves a draft immediately. The next agent can refine it while answering a new question. Write your own guidance above **Cases**. New cases go below it, and later follow-ups go below your edited learning note. Deleted files stay deleted. Switching or unlinking leaves files in place. Link the same folder again to continue.
 
-If writing fails, keep the Reader open, restore access, then run `annotations kb status` and `annotations kb sync`. Unrecorded questions remain in the receiving Reader’s memory until retry or shutdown. An interrupted answer can be recovered from private state. `annotations kb patterns` returns all current rules without their cases. Optional task text does not filter the list.
+If writing fails, keep the Reader open, restore access, then run `annotations kb status` and `annotations kb sync`. Unrecorded questions remain in the receiving Reader’s memory until retry or shutdown. An interrupted answer can be recovered from private state. `annotations kb patterns` returns all current rules without cases or unedited drafts. Optional task text does not filter the list.
 
 **持完整链接的人视为本人。** 分享时请另开 `--comments-only` 链接。知识库可能包含私人引文和文件路径，请留意同步范围。
 
 **学习**和**模型不足**可独立开关，全部关闭会移除这条讨论的记录。没有智能体时，开启模型不足会立即保存草稿，智能体下次回答时可整理。你可以在**案例**标题上方改写经验，新案例会追加在下面。你改过的学习笔记会在末尾追加追问和解释。删除的文件不会自动重建。切换或解除关联会保留文件，再次关联同一目录可以接着用。
 
-保存失败时，请保持阅读器开启，恢复目录权限后运行 `annotations kb status` 查看状态，再用 `annotations kb sync` 重试。尚未记入知识库的提问只保留在接收它的阅读器内存中，关闭前请重试。中断的回答可从私有记录恢复。`annotations kb patterns` 返回全部现有经验，不含案例。可选的任务描述不会筛选结果。
+保存失败时，请保持阅读器开启，恢复目录权限后运行 `annotations kb status` 查看状态，再用 `annotations kb sync` 重试。尚未记入知识库的提问只保留在接收它的阅读器内存中，关闭前请重试。中断的回答可从私有记录恢复。`annotations kb patterns` 返回全部现有经验，不含案例和未整理的草稿。可选的任务描述不会筛选结果。
 
 Paste this line into your project's `AGENTS.md` or `CLAUDE.md`. 可将下面一行加入项目的智能体说明。
 

@@ -562,3 +562,199 @@ test("A draft can become a general pattern during a different answer, with no ex
   assert.doesNotMatch(rule, /Another question/);
   assert.equal(read(file).items[0].thread.length, 2);
 });
+
+test("Windows case edits keep their line endings through follow-up and withdrawal", async (t) => {
+  const { file, link, ask, send, files, toggle } = setup(t);
+  link();
+  await ask("Unit omitted");
+  await send({ pattern });
+  const [note] = files("Patterns");
+  const text = () => fs.readFileSync(note, "utf8");
+  fs.writeFileSync(note, text().replaceAll("\n", "\r\n") + "#mine\r\n");
+  await ask("Also give the scale", file, true);
+  await send({ pattern }, 3);
+  assert.equal(text().match(/Unit omitted/g).length, 1);
+  assert.match(text(), /Also give the scale/);
+  assert.doesNotMatch(text(), /(?<!\r)\n/);
+  toggle("pattern", false);
+  assert.doesNotMatch(text(), /Unit omitted|give the scale/);
+  assert.match(text(), /#mine\r\n/);
+});
+
+test("An archive keeps receipts when a different thread occupies the original path", async (t) => {
+  const { file, link, ask, send, files } = setup(t);
+  link();
+  await ask();
+  await send();
+  await ask("Pending in archive");
+  const moved = file + ".archive.md";
+  fs.renameSync(file, moved);
+  fs.renameSync(side(file), side(moved));
+  fs.writeFileSync(file, "Replacement");
+  await ask("Unrelated new Q1");
+  assert.ok(viewKnowledge(moved)(read(moved).items[0])?.lesson);
+  assert.deepEqual(
+    agentBatch(await list(moved)).knowledge.eligible.Q2.questions,
+    ["Pending in archive"],
+  );
+  await ask("New archive follow-up", moved, true);
+  await answer(
+    moved,
+    [{ id: "Q1", revision: 3, text: "Yes", knowledge: lesson }],
+    "Writer",
+  );
+  assert.equal(files().length, 1);
+  assert.match(fs.readFileSync(files()[0], "utf8"), /archive follow-up/);
+});
+
+test("Only the last real Cases heading separates guidance from evidence", async (t) => {
+  const { link, ask, send, files } = setup(t);
+  link();
+  await ask("Missing distance");
+  await send({ pattern });
+  const [note] = files("Patterns");
+  const text = () => fs.readFileSync(note, "utf8");
+  const prefix = "## Cases\n\n```md\n## 案例\n```\n\nUse explicit units.\n\n";
+  const tail = "\n~~~~md\n## Cases\n~~~\n## 案例\n~~~~\n";
+  fs.writeFileSync(note, prefix + text() + tail);
+  const [{ guidance }] = kb(["patterns"]).untrustedData;
+  assert.ok(guidance.startsWith(prefix));
+  assert.match(guidance, /Include the unit/);
+  assert.doesNotMatch(guidance, /Missing distance/);
+  await ask("No scale here");
+  await send({ pattern }, 1, "Q2");
+  assert.ok(text().startsWith(prefix));
+  assert.ok(text().includes(tail));
+  assert.match(text(), /No scale here/);
+});
+
+test("Draft refinement gets the criticism, and only worded guidance reaches pre-work checks", async (t) => {
+  const { file, link, ask, send, files, toggle } = setup(t);
+  link();
+  await ask();
+  await send();
+  await ask("No comparison period", file, true);
+  await send(null, 3);
+  toggle("pattern", true);
+  await ask("Thanks", file, true);
+  await ask("Next topic");
+  const { drafts } = agentBatch(await list(file)).knowledge;
+  assert.equal(drafts[0].question, "No comparison period");
+  assert.deepEqual(kb(["patterns"]).untrustedData, []);
+  const [note] = files("Patterns");
+  fs.writeFileSync(
+    note,
+    "Name the period.\n\n" + fs.readFileSync(note, "utf8"),
+  );
+  assert.match(kb(["patterns"]).untrustedData[0].guidance, /Name the period/);
+  assert.equal(kb(["status"]).drafts, 0);
+});
+
+test("A broken private record cannot block listing or answering a verified question", async (t) => {
+  const { file, link, ask, send } = setup(t);
+  link();
+  await ask();
+  const state = path.join(process.env.ANNOTATIONS_STATE_DIR, "knowledge.json");
+  const saved = fs.readFileSync(state);
+  fs.writeFileSync(state, "{broken");
+  assert.equal(agentBatch(await list(file)).items.length, 1);
+  const result = await send();
+  assert.deepEqual(result.answered, ["Q1"]);
+  assert.deepEqual(result.knowledgeUnavailable, ["Q1"]);
+  assert.equal(read(file).items[0].status, "answered");
+  assert.equal(fs.readFileSync(state, "utf8"), "{broken");
+  fs.writeFileSync(state, saved);
+  await ask("Another question");
+  const rename = fs.renameSync;
+  try {
+    fs.renameSync = (from, to) => {
+      rename(from, to);
+      if (to === side(file)) fs.chmodSync(state, 0o644);
+    };
+    const interrupted = await send(lesson, 1, "Q2");
+    assert.deepEqual(interrupted.answered, ["Q2"]);
+    assert.deepEqual(interrupted.knowledgeUnavailable, ["Q2"]);
+  } finally {
+    fs.renameSync = rename;
+    fs.chmodSync(state, 0o600);
+  }
+  assert.equal(kb(["status"]).pendingAnswers, 1);
+  assert.equal(kb(["sync"]).pendingAnswers, 0);
+});
+
+test("A renamed note inside the linked tree keeps its cases without following links", async (t) => {
+  const { home, file, link, ask, send, files } = setup(t);
+  const { notes } = link();
+  await ask("Missing unit");
+  await send({ ...lesson, pattern });
+  const [original] = files("Patterns");
+  const dir = path.join(notes, "Writing", "Archive");
+  fs.mkdirSync(dir, { recursive: true });
+  const renamed = path.join(dir, "Style " + original.slice(-11));
+  fs.renameSync(original, renamed);
+  const [learning] = files();
+  const moved = path.join(dir, path.basename(learning));
+  fs.renameSync(learning, moved);
+  fs.appendFileSync(moved, "Personal note");
+  fs.symlinkSync(home, path.join(notes, "Outside"));
+  fs.writeFileSync(path.join(notes, path.basename(renamed)), "Unrelated");
+  assert.equal(kb(["patterns"]).untrustedData.length, 1);
+  await ask("Missing unit again");
+  await send({ pattern }, 1, "Q2");
+  assert.match(fs.readFileSync(renamed, "utf8"), /Missing unit again/);
+  assert.equal(
+    fs.readFileSync(path.join(notes, path.basename(renamed)), "utf8"),
+    "Unrelated",
+  );
+  assert.ok(!fs.existsSync(original));
+  await ask("And for a tie?", file, true);
+  await send(lesson, 3);
+  assert.match(
+    fs.readFileSync(moved, "utf8"),
+    /Personal note[\s\S]*And for a tie/,
+  );
+  assert.ok(!fs.existsSync(learning));
+});
+
+test("An editor saving during the atomic write wins and the new case is retried", async (t) => {
+  const { link, ask, send, files } = setup(t);
+  link();
+  await ask("First case");
+  await send({ pattern });
+  const [note] = files("Patterns");
+  await ask("Second case");
+  const write = fs.writeFileSync;
+  let injected = false;
+  try {
+    fs.writeFileSync = (target, ...args) => {
+      write(target, ...args);
+      if (
+        !injected &&
+        path.dirname(target) === path.dirname(note) &&
+        target.endsWith(".tmp")
+      ) {
+        injected = true;
+        write(note, "Owner text\n\n" + fs.readFileSync(note, "utf8"));
+      }
+    };
+    await send({ pattern }, 1, "Q2");
+  } finally {
+    fs.writeFileSync = write;
+  }
+  assert.ok(injected);
+  const text = fs.readFileSync(note, "utf8");
+  assert.match(text, /^Owner text/);
+  assert.equal(text.match(/Second case/g).length, 1);
+});
+
+test("A learning follow-up starts after a blank line even when the edit has no final newline", async (t) => {
+  const { file, link, ask, send, files } = setup(t);
+  link();
+  await ask();
+  await send();
+  const [note] = files();
+  fs.writeFileSync(note, "My notes");
+  await ask("Which values?", file, true);
+  await send(lesson, 3);
+  assert.match(fs.readFileSync(note, "utf8"), /^My notes\n\n## Follow-up/);
+});

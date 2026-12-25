@@ -1,6 +1,7 @@
 import {
   recordQuestion,
-  knowledgeCommand,
+  knowledgeBase,
+  optionalKnowledge,
   adjustKnowledge,
   viewKnowledge,
   guestFilter,
@@ -236,6 +237,7 @@ export function serve(
   // A private-store failure must not turn a committed question into a failed
   // POST. Retain only original full-link submissions, never reconstructed IDs.
   const pending = new Map();
+  let lastBase;
   function record(file, item, base) {
     const key = item.thread.at(-1).requestId;
     try {
@@ -253,7 +255,8 @@ export function serve(
   const address = readerAddress(ip, port, allowUnsafeHost);
   verifyInterface(address);
   const { host, origin } = address;
-  const allowed = () => (commentsOnly ? guestFilter() : () => true);
+  const allowed = () =>
+    commentsOnly ? optionalKnowledge(guestFilter, () => false) : () => true;
   const assets = assetRoots(allowed);
   const streams = new Set(),
     files = new Set(),
@@ -413,7 +416,13 @@ export function serve(
         return send(htmlDoc(resources(file, source, true, allowed()).html));
       }
       if (url === "/state") {
-        const knowledge = commentsOnly ? () => undefined : viewKnowledge(file);
+        const knowledge = commentsOnly
+          ? undefined
+          : optionalKnowledge(() =>
+              viewKnowledge(file, (base) => {
+                lastBase = base;
+              }),
+            );
         return json(
           await transaction(
             file,
@@ -429,7 +438,7 @@ export function serve(
                 .filter((i) => !i.deleted)
                 .map((i, row) => ({
                   ...i,
-                  knowledge: knowledge(i),
+                  knowledge: optionalKnowledge(() => knowledge?.(i)),
                   thread: i.thread.map((m, index) =>
                     m.role === "agent"
                       ? {
@@ -558,11 +567,17 @@ export function serve(
                   afterSave,
                 );
               if (!commentsOnly && ["ask", "reply"].includes(payload.action)) {
-                const base = knowledgeCommand(["status"]).notes;
-                if (base) afterSave(() => record(file, result, base));
+                afterSave(() => {
+                  lastBase = optionalKnowledge(knowledgeBase, lastBase);
+                  if (lastBase) record(file, result, lastBase);
+                });
               }
               if (!commentsOnly && ["delete", "undo"].includes(payload.action))
-                afterSave(() => adjustKnowledge(file, result, payload.action));
+                afterSave(() =>
+                  optionalKnowledge(() =>
+                    adjustKnowledge(file, result, payload.action),
+                  ),
+                );
               return result;
             },
             { verify },

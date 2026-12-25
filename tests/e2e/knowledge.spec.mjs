@@ -277,3 +277,35 @@ test("A failed private write leaves the full Reader question saved. Retry and sy
     ).toHaveLength(count);
   }
 });
+
+test("A private permission or parse error never loses the Reader question or its refresh", async ({
+  page,
+}) => {
+  const file = test.info().outputPath("Storage.md");
+  fs.writeFileSync(file, "# Report\n\nA short paragraph.");
+  kb(["link", test.info().outputPath("notes"), "--create"]);
+  const state = path.join(process.env.ANNOTATIONS_STATE_DIR, "knowledge.json");
+  const { url } = await start(file);
+  await page.goto(url);
+  await expect(page.locator("article p").first()).toBeVisible();
+  const saved = fs.readFileSync(state);
+  fs.chmodSync(state, 0o644);
+  await ask(page, "First question");
+  fs.chmodSync(state, 0o600);
+  fs.writeFileSync(state, "{");
+  await ask(page, "Second question");
+  await page.reload();
+  await expect(page.locator(".user-text")).toHaveCount(2);
+  expect(read(file).items.map((i) => i.thread[0].text)).toEqual([
+    "First question",
+    "Second question",
+  ]);
+  fs.writeFileSync(state, saved);
+  await promisify(execFile)(process.execPath, [
+    "annotations/bin/annotations.mjs",
+    "kb",
+    "sync",
+  ]);
+  await page.reload();
+  await expect(page.locator(".knowledge")).toHaveCount(2);
+});

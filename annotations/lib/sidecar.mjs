@@ -1,4 +1,4 @@
-import { prepareAnswer } from "./knowledge.mjs";
+import { InvalidKnowledge, prepareAnswer } from "./knowledge.mjs";
 import { occurrences } from "./text.mjs";
 import { suggestionRange } from "./range.mjs";
 import fs from "node:fs";
@@ -18,14 +18,16 @@ export function typeOf(file) {
   if (/\.html?$/i.test(file)) return "html";
   throw Error("Expected a Markdown or HTML document");
 }
-export function atomic(file, text) {
+export function atomic(file, text, unchanged) {
   const temp = path.join(path.dirname(file), "." + randomUUID() + ".tmp");
   try {
     fs.writeFileSync(temp, text, {
       flag: "wx",
       mode: fs.existsSync(file) ? fs.statSync(file).mode : 0o600,
     });
+    if (unchanged && !unchanged()) return false;
     fs.renameSync(temp, file);
+    return true;
   } finally {
     fs.rmSync(temp, { force: true });
   }
@@ -295,8 +297,8 @@ export function answer(file, answers, agent) {
   }
   return transaction(file, (data, source, doc, disk, afterSave) => {
     const answered = [],
-      missingKnowledge = [],
-      refused = [];
+      refused = [],
+      result = { answered, refused };
     for (const {
       id,
       revision = 1,
@@ -350,13 +352,25 @@ export function answer(file, answers, agent) {
           : null,
         at: now(),
       });
+      const unavailable = () => (result.knowledgeUnavailable ??= []).push(id);
+      const onCommit = (sync) =>
+        afterSave(() => {
+          try {
+            sync();
+          } catch {
+            unavailable();
+          }
+        });
       try {
-        if (prepareAnswer(file, i, knowledge, afterSave, refine))
-          missingKnowledge.push(id);
+        if (prepareAnswer(file, i, knowledge, onCommit, refine))
+          (result.missingKnowledge ??= []).push(id);
       } catch (error) {
-        i.thread.pop();
-        refused.push({ id, reason: error.message });
-        continue;
+        if (error instanceof InvalidKnowledge) {
+          i.thread.pop();
+          refused.push({ id, reason: error.message });
+          continue;
+        }
+        unavailable();
       }
       i.status = "answered";
       answered.push(id);
@@ -375,11 +389,7 @@ export function answer(file, answers, agent) {
       else if (data.items.some(openQuestion))
         data.handoff = { agent, heartbeat: now() };
     }
-    return {
-      answered,
-      refused,
-      ...(missingKnowledge.length ? { missingKnowledge } : {}),
-    };
+    return result;
   });
 }
 export function stats(data) {
