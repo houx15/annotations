@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.4.0
+
+- Keep what you learn in a local Markdown folder. Each learning note includes your question, the explanation, the passage and a link back. Comments on an agent’s work become reusable checks with examples. Run `annotations kb patterns` to read them before the next task.
+- Link an existing folder with `annotations kb link DIR`, or create one with `annotations kb link DIR --create`. The choice applies to all documents. Skip this step to keep using the Reader as before.
+- Only new questions and follow-ups after linking are eligible. The answering agent sorts them. Change **Learning** and **Model shortcoming** independently in the Reader, or turn both off to leave a thread out.
+- A full link counts as the owner. Give guests a separate `--comments-only` link. Their comments stay out of your knowledge base.
+
+把学到的知识留在本地 Markdown 目录里。学习笔记会记下你的问题、解答、当时读到的原文和原文链接。对模型工作的批评会整理成检查方法，附上真实案例。下次开始工作前，智能体可运行 `annotations kb patterns` 查看这些经验。
+
+用 `annotations kb link DIR` 关联已有目录，或用 `annotations kb link DIR --create` 新建并关联。关联一次，对所有文档生效。也可以跳过，照常使用阅读器。
+
+只整理关联后的新提问和追问。智能体回答时会自动分类。你可以在阅读器里分别开关**学习**和**模型不足**，两项都关就不收录这条讨论。
+
+持完整链接的人视为本人。分享给访客时，请另开 `--comments-only` 链接。访客的批注不会记入你的知识库。
+
 ## v1.3.0
 
 - The Reader stays open while your agent waits for comments. Otherwise it closes after two idle hours, or 24 hours with pending work.
