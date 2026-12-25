@@ -21,7 +21,7 @@ const mime = {
 // Discover static references in the rendered document, never by executing it.
 // The opaque sandbox has no Reader credentials. Embed approved local
 // resources in its authenticated /doc response.
-export function resources(file, html, embed = false) {
+export function resources(file, html, embed = false, allow = () => true) {
   const root = path.dirname(file);
   const files = new Map();
   const edits = [];
@@ -37,7 +37,7 @@ export function resources(file, html, embed = false) {
       return;
     }
     if (files.has(target)) return files.get(target);
-    if (!safeAsset(root, target)) return;
+    if (!allow(target) || !safeAsset(root, target)) return;
     files.set(target, null); // Break cyclic CSS imports.
     const type = mime[path.extname(target).toLowerCase()];
     if (!embed && type !== "text/css") return;
@@ -112,7 +112,8 @@ function safeAsset(root, file) {
 
 // Opaque per-document roots keep CSS url() and nested script paths relative.
 // Never serve documents, sidecars, hidden files or targets outside this tree.
-export function assetRoots() {
+export function assetRoots(allowed = () => () => true) {
+  const access = allowed;
   const roots = new Map(),
     ids = new Map();
   function base(file, html) {
@@ -123,7 +124,7 @@ export function assetRoots() {
     const root = path.dirname(file);
     roots.set(ids.get(file), {
       root,
-      allowed: resources(file, html).files,
+      allowed: resources(file, html, false, allowed()).files,
     });
     return "/asset/" + ids.get(file) + "/";
   }
@@ -133,7 +134,8 @@ export function assetRoots() {
     if (!entry || parts.some((p) => !p || p.startsWith("."))) return deny();
     const { root, allowed } = entry;
     const real = path.resolve(root, ...parts);
-    if (!allowed.has(real) || !safeAsset(root, real)) return deny();
+    if (!allowed.has(real) || !access()(real) || !safeAsset(root, real))
+      return deny();
     const type = mime[path.extname(real).toLowerCase()];
     res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
     res.setHeader("Access-Control-Allow-Origin", "null");

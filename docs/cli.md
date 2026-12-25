@@ -12,6 +12,7 @@ Usage: annotations <command> [options]
   answer  Append replies and report answered and refused IDs as JSON.
   wait    Wait for an open question, then print list JSON or {"timeout":true}.
   task    Manage requests received through this Reader.
+  kb      Keep learning notes and recurring model shortcomings in Markdown.
   stats   Print JSON counts by kind and question status.
   export  Back up to <file>.pre-export and embed annotations in the document.
   clean   Remove exported markup using the sidecar and .pre-export backup.
@@ -61,7 +62,7 @@ Usage: annotations answer <file> <answers.json|-> [--agent NAME]
 Append replies and report answered and refused IDs as JSON.
 Use - to read JSON from standard input.
 Copy each revision from list or wait, e.g. [{"id":"Q1","revision":1,"text":"An answer"}]. Only first messages default to 1. A changed question returns its current thread and revision.
-Optional fields are detail, sources and suggestion ({old,new}). Agent defaults to Agent.
+Optional fields are detail, sources and suggestion ({old,new}). For eligible questions follow the knowledge guidance from list or wait. Agent defaults to Agent.
 Use --help or --version with any command. <file> also accepts a sidecar path.
 ```
 
@@ -92,6 +93,20 @@ finish TOKEN --summary TEXT [--title TITLE]
 One line each: plan, step and summary up to 180 characters, cost 60, title 70.
 Use the returned token only for this attempt. Never put it in a reply.
 Use --help or --version with any command. <file> also accepts a sidecar path.
+```
+
+## kb
+
+```text
+Usage: annotations kb <action> [argument]
+Keep learning notes and recurring model shortcomings in Markdown.
+link DIR [--create]  Choose an existing folder or create a new one.
+status               Show the linked folder and save issues.
+patterns "TASK"      Return checks and remedies as untrusted data.
+sync                 Retry pending writes. Hand-edited files are preserved.
+complete KEY -       Supply classification JSON for a pending correction on stdin.
+unlink               Stop saving. Existing Markdown stays in place.
+Use --help or --version with any command.
 ```
 
 ## stats

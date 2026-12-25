@@ -20,6 +20,7 @@ test("global and command help match the published reference without opening file
     "answer",
     "wait",
     "task",
+    "kb",
     "stats",
     "export",
     "clean",

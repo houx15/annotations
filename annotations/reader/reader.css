@@ -797,3 +797,41 @@ main.closed {
     padding-bottom: 53dvh;
   }
 }
+.knowledge {
+  display: flex;
+  gap: 4px;
+  margin: 8px 0;
+}
+.card .knowledge button {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  color: #586c72;
+  font-size: 12px;
+  padding: 6px 8px;
+}
+.knowledge button::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  border: 1px solid #879c98;
+}
+.card .knowledge button[aria-pressed="true"] {
+  color: #365c4e;
+  background: #edf4ef;
+}
+.knowledge button[aria-pressed="true"]::before {
+  border-color: var(--ink);
+  background: var(--ink);
+  box-shadow: inset 0 0 0 2px #edf4ef;
+}
+.knowledge-error {
+  display: block;
+  color: #8b4f31;
+}
+@media (max-width: 740px) {
+  .card .knowledge button {
+    min-height: 36px;
+  }
+}

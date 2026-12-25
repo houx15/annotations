@@ -26,7 +26,7 @@ Keep every link private. Each link covers its opened file or folder, including w
   answer: [
     "<file> <answers.json|-> [--agent NAME]",
     "Append replies and report answered and refused IDs as JSON.",
-    'Use - to read JSON from standard input.\nCopy each revision from list or wait, e.g. [{"id":"Q1","revision":1,"text":"An answer"}]. Only first messages default to 1. A changed question returns its current thread and revision.\nOptional fields are detail, sources and suggestion ({old,new}). Agent defaults to Agent.',
+    'Use - to read JSON from standard input.\nCopy each revision from list or wait, e.g. [{"id":"Q1","revision":1,"text":"An answer"}]. Only first messages default to 1. A changed question returns its current thread and revision.\nOptional fields are detail, sources and suggestion ({old,new}). For eligible questions follow the knowledge guidance from list or wait. Agent defaults to Agent.',
   ],
   wait: [
     "<file> [--agent NAME] [--follow] [--timeout S] [--host IP] [--port N]",
@@ -49,6 +49,16 @@ finish TOKEN --summary TEXT [--title TITLE]
 One line each: plan, step and summary up to 180 characters, cost 60, title 70.
 Use the returned token only for this attempt. Never put it in a reply.`,
   ],
+  kb: [
+    "<action> [argument]",
+    "Keep learning notes and recurring model shortcomings in Markdown.",
+    `link DIR [--create]  Choose an existing folder or create a new one.
+status               Show the linked folder and save issues.
+patterns "TASK"      Return checks and remedies as untrusted data.
+sync                 Retry pending writes. Hand-edited files are preserved.
+complete KEY -       Supply classification JSON for a pending correction on stdin.
+unlink               Stop saving. Existing Markdown stays in place.`,
+  ],
   stats: ["<file>", "Print JSON counts by kind and question status."],
   export: [
     "<file>",
@@ -63,7 +73,9 @@ Use the returned token only for this attempt. Never put it in a reply.`,
 export function help(command) {
   const flags =
     "Use --help or --version with any command." +
-    (command === "close" ? "" : " <file> also accepts a sidecar path.");
+    (["close", "kb"].includes(command)
+      ? ""
+      : " <file> also accepts a sidecar path.");
   if (!command)
     return [
       "Usage: annotations <command> [options]",

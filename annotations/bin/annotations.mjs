@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { commands, help, version } from "./help.mjs";
 import fs from "node:fs";
+import { knowledgeCommand, agentBatch } from "../lib/knowledge.mjs";
 import {
   documentPath,
   typeOf,
@@ -49,6 +50,7 @@ async function run() {
       params.some((p) => p.startsWith("--host="))
     )
       throw Error("Use --host <ip> with a space");
+    if (command === "kb") return print(knowledgeCommand(params));
     if (!input && command !== "close")
       throw Error(
         "Usage: annotations open|close|list|task|answer|wait|stats|export|clean [file]",
@@ -100,7 +102,7 @@ async function run() {
       }
       case "list": {
         const result = await list(file, args.includes("--all"));
-        if (args.includes("--json")) print(result);
+        if (args.includes("--json")) print(agentBatch(result));
         else
           console.table(
             result.items.map(({ id, status, quote, thread }) => ({
@@ -142,23 +144,25 @@ async function run() {
               : undefined;
           const warned = new Set();
           print(
-            await wait(
-              file,
-              agent,
-              Number(option("--timeout", follow ? Infinity : 7200)),
-              async (target, ids) => {
-                try {
-                  return await readyTasks(endpoint, target, ids);
-                } catch (error) {
-                  if (!warned.has(error.message))
-                    console.error(
-                      "Task ready / 任务等待接手. " + error.message,
-                    );
-                  warned.add(error.message);
-                  return [];
-                }
-              },
-              follow ? followReader(address, file) : undefined,
+            agentBatch(
+              await wait(
+                file,
+                agent,
+                Number(option("--timeout", follow ? Infinity : 7200)),
+                async (target, ids) => {
+                  try {
+                    return await readyTasks(endpoint, target, ids);
+                  } catch (error) {
+                    if (!warned.has(error.message))
+                      console.error(
+                        "Task ready / 任务等待接手. " + error.message,
+                      );
+                    warned.add(error.message);
+                    return [];
+                  }
+                },
+                follow ? followReader(address, file) : undefined,
+              ),
             ),
           );
           break;

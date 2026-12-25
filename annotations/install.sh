@@ -40,3 +40,5 @@ echo "Manual instructions / 手动加载 → $dest/SKILL.md"
 echo "Claude Code (/annotations) → $claude"
 echo "CLI → $bin"
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo 'Add to PATH / 加入环境变量  export PATH="$HOME/.local/bin:$PATH"';; esac
+echo 'Optional / 可跳过  Link a Markdown folder / 关联 Markdown 目录  annotations kb link DIR'
+echo 'Create a new one / 新建并关联  annotations kb link DIR --create'

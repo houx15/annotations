@@ -969,6 +969,38 @@ function cardFor(item) {
       if (m.suggestion) suggestion(content, item, index);
     }
   }
+  if (item.knowledge && !annotationOnly()) {
+    const group = el("div", null, "knowledge");
+    for (const [field, label] of [
+      ["lesson", t("Learning", "学习")],
+      ["pattern", t("Model shortcoming", "模型不足")],
+    ]) {
+      const value = item.knowledge[field];
+      const toggle = button(label, () =>
+        change("knowledge", { id, field, value: !value }),
+      );
+      toggle.setAttribute("aria-pressed", String(value));
+      group.append(toggle);
+    }
+    card.append(group);
+    if (item.knowledge.error) {
+      const warning = el(
+        "small",
+        item.knowledge.error === "edited"
+          ? t(
+              "Note changed by hand. Left untouched.",
+              "笔记已手动修改，保留原样。",
+            )
+          : t(
+              "Note not saved. Check the folder and retry with annotations kb sync.",
+              "笔记未保存。请检查目录后用 annotations kb sync 重试。",
+            ),
+        "knowledge-error",
+      );
+      warning.setAttribute("role", "status");
+      card.append(warning);
+    }
+  }
   if (kind === "question" && status === "open") {
     const slot = el("div", null, "presence");
     slot.setAttribute("role", "status");

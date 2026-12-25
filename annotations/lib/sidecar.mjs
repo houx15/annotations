@@ -1,3 +1,4 @@
+import { prepareAnswer, needsCorrection } from "./knowledge.mjs";
 import { occurrences } from "./text.mjs";
 import { suggestionRange } from "./range.mjs";
 import fs from "node:fs";
@@ -289,7 +290,7 @@ export function answer(file, answers, agent) {
       required(a.suggestion.new);
     }
   }
-  return transaction(file, (data, source, doc) => {
+  return transaction(file, (data, source, doc, disk, afterSave) => {
     const answered = [],
       refused = [];
     for (const {
@@ -299,6 +300,7 @@ export function answer(file, answers, agent) {
       detail = null,
       sources = [],
       suggestion,
+      knowledge,
     } of answers) {
       const i = data.items.find((i) => i.id === id && !i.deleted);
       if (i?.status !== "open") {
@@ -343,6 +345,7 @@ export function answer(file, answers, agent) {
           : null,
         at: now(),
       });
+      prepareAnswer(file, i, knowledge, afterSave);
       i.status = "answered";
       answered.push(id);
     }
@@ -475,6 +478,14 @@ export async function wait(file, agent, seconds, ready, alive) {
             return { ...batch, ...mode, ready: tasks };
           }
         }
+        if (
+          !mode.commentsOnly &&
+          needsCorrection(target) &&
+          !data.items.some(
+            (i) => i.thread.at(-1)?.commentsOnly && openQuestion(i),
+          )
+        )
+          return { ...(await list(target, false, verify, agent)), ...mode };
         if (
           available(data, agent).some(
             (i) => Date.now() - Date.parse(i.thread.at(-1).at) >= 2000,

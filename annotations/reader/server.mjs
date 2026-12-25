@@ -1,3 +1,9 @@
+import {
+  recordQuestion,
+  adjustKnowledge,
+  viewKnowledge,
+  guestFilter,
+} from "../lib/knowledge.mjs";
 import { assetRoots, resources } from "./assets.mjs";
 import { transfer } from "../lib/export.mjs";
 import { edit } from "../lib/edit.mjs";
@@ -82,7 +88,7 @@ export async function open(
       stdio: "ignore",
     }).on("error", () => console.error("Open the URL above"));
 }
-function folder(root) {
+function folder(root, allow) {
   const files = [];
   let visited = 0,
     limited = false;
@@ -104,6 +110,7 @@ function folder(root) {
       }
       if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
       const file = path.join(dir, entry.name);
+      if (!allow(file)) continue;
       if (entry.isDirectory()) scan(file, depth + 1);
       else if (entry.isFile() && /\.(md|html?)$/i.test(file)) {
         const stat = fs.statSync(file, { throwIfNoEntry: false });
@@ -228,7 +235,8 @@ export function serve(
   const address = readerAddress(ip, port, allowUnsafeHost);
   verifyInterface(address);
   const { host, origin } = address;
-  const assets = assetRoots();
+  const allowed = () => (commentsOnly ? guestFilter() : () => true);
+  const assets = assetRoots(allowed);
   const streams = new Set(),
     files = new Set(),
     dirs = new Set(),
@@ -236,6 +244,7 @@ export function serve(
   function resolveOpened(input) {
     if (!input || !fs.existsSync(input)) return null;
     const file = fs.realpathSync(input);
+    if (!allowed()(file)) return null;
     const owners = [];
     if (dirs.has(file)) owners.push(file);
     else {
@@ -312,6 +321,7 @@ export function serve(
   }
   function add(input) {
     const file = fs.realpathSync(input);
+    if (!allowed()(file)) throw Error("File unavailable / 文件不可用");
     if (fs.statSync(file).isDirectory()) dirs.add(file);
     else {
       typeOf(file);
@@ -360,13 +370,15 @@ export function serve(
       let { file } = opened;
       if (dirs.has(file) && url === "/events")
         return send("", "text/event-stream", 204);
-      if (dirs.has(file) && url === "/state") return json(folder(file));
+      if (dirs.has(file) && url === "/state")
+        return json(folder(file, allowed()));
       const root = file,
         ids = searchParams.getAll("result");
       let parent;
       const verify = () => {
         try {
           const resolved = resolveResults(root, ids);
+          if (!allowed()(resolved.file)) throw Error();
           if (parent && file !== resolved.file) throw Error();
           file = resolved.file;
           parent = resolved.origin;
@@ -380,9 +392,10 @@ export function serve(
       if (url === "/doc" && typeOf(file) === "html") {
         const source = fs.readFileSync(file, "utf8");
         // The sandbox receives the report and embedded assets, never the key.
-        return send(htmlDoc(resources(file, source, true).html));
+        return send(htmlDoc(resources(file, source, true, allowed()).html));
       }
-      if (url === "/state")
+      if (url === "/state") {
+        const knowledge = commentsOnly ? () => undefined : viewKnowledge(file);
         return json(
           await transaction(
             file,
@@ -398,6 +411,7 @@ export function serve(
                 .filter((i) => !i.deleted)
                 .map((i, row) => ({
                   ...i,
+                  knowledge: knowledge(i),
                   thread: i.thread.map((m, index) =>
                     m.role === "agent"
                       ? {
@@ -431,6 +445,7 @@ export function serve(
             { readOnly: true, verify },
           ),
         );
+      }
       if (
         url === "/change" &&
         req.method === "POST" &&
@@ -440,7 +455,7 @@ export function serve(
         const payload = JSON.parse(await body(req));
         if (
           commentsOnly &&
-          ["edit", "accept", "revert", "export", "clean"].includes(
+          ["edit", "accept", "revert", "export", "clean", "knowledge"].includes(
             payload.action,
           )
         )
@@ -459,6 +474,20 @@ export function serve(
                 )
               )
                 return tasks.decide(file, data, payload, afterSave);
+              if (payload.action === "knowledge") {
+                const item = data.items.find(
+                  (i) => i.id === payload.id && !i.deleted,
+                );
+                if (!item) throw Error("Unknown question / 未找到问题");
+                adjustKnowledge(
+                  file,
+                  item,
+                  payload.action,
+                  payload.field,
+                  payload.value,
+                );
+                return { id: item.id };
+              }
               // A POST may have committed before its response was lost. Check
               // inside the same lock as the append and never reissue a receipt.
               const submission = ["ask", "reply", "note", "highlight"].includes(
@@ -501,6 +530,10 @@ export function serve(
                   parent ? verify : undefined,
                   afterSave,
                 );
+              if (!commentsOnly && ["ask", "reply"].includes(payload.action))
+                afterSave(() => recordQuestion(file, result));
+              if (!commentsOnly && ["delete", "undo"].includes(payload.action))
+                afterSave(() => adjustKnowledge(file, result, payload.action));
               return result;
             },
             { verify },
