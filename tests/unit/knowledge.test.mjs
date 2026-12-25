@@ -253,3 +253,67 @@ test("Two CLI agents can add separate cases at the same time", async (t) => {
   assert.match(note, /First/);
   assert.match(note, /Second/);
 });
+
+test("A thank-you follow-up and later work requests stay out of an existing note", async (t) => {
+  const { file, link, ask, send, files } = setup(t);
+  link();
+  await ask();
+  await send();
+  const note = files()[0],
+    before = fs.readFileSync(note, "utf8");
+  await ask("Thanks!", file, true);
+  await send(null, 3);
+  await ask("Make a slide", file, true);
+  kb(["sync"]);
+  assert.equal(fs.readFileSync(note, "utf8"), before);
+});
+test("Toggling feedback on wakes an agent for classification without another answer", async (t) => {
+  const { file, link, ask, send, files, toggle } = setup(t);
+  link();
+  await ask();
+  await send();
+  toggle("pattern", true);
+  const batch = agentBatch(await list(file));
+  const [{ key }] = batch.knowledge.corrections;
+  assert.equal(batch.items.length, 0);
+  assert.equal(
+    agentBatch({ ...(await list(file)), commentsOnly: true }).knowledge,
+    undefined,
+  );
+  const child = promisify(execFile)(process.execPath, [
+    "annotations/bin/annotations.mjs",
+    "kb",
+    "complete",
+    key,
+    "-",
+  ]);
+  child.child.stdin.end(JSON.stringify({ pattern }));
+  await child;
+  assert.equal(files("Patterns").length, 1);
+  assert.equal(read(file).items[0].thread.length, 2);
+  assert.equal(agentBatch(await list(file)).knowledge, undefined);
+  toggle("pattern", false);
+  toggle("lesson", false);
+  await ask("More", file, true);
+  await answer(file, [{ id: "Q1", revision: 3, text: "OK" }], "Writer");
+  assert.equal(agentBatch(await list(file)).knowledge, undefined);
+});
+test("Neither a refusal nor a failed sidecar commit can project a note", async (t) => {
+  const { file, link, ask, send, files } = setup(t);
+  link();
+  await ask();
+  const { refused } = await send(lesson, 2);
+  assert.equal(refused.length, 1);
+  await assert.rejects(
+    transaction(file, (d) => {
+      const i = d.items[0];
+      i.thread.push({ role: "agent", text: "Reply" });
+      prepareAnswer(file, i, lesson, () => {});
+      throw Error("Aborted");
+    }),
+  );
+  kb(["sync"]);
+  assert.deepEqual(files(), []);
+  await send();
+  assert.equal(files().length, 1);
+});

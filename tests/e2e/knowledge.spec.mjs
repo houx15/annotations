@@ -87,11 +87,17 @@ for (const zh of [false, true])
         await expect(toggles.nth(1)).toHaveAttribute("aria-pressed", String(b));
       };
       const shot = async (name) => {
-        await page.locator(".knowledge").scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        await page
+          .locator(".knowledge-error, .knowledge")
+          .last()
+          .scrollIntoViewIfNeeded();
         await page.evaluate(() => document.fonts.ready);
         await page.screenshot({
           path: test.info().outputPath(name + ".png"),
           animations: "disabled",
+          mask: [page.locator("#path")],
+          maskColor: "#fff",
         });
       };
       await check(false, false);

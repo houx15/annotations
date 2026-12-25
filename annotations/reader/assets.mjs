@@ -112,8 +112,7 @@ function safeAsset(root, file) {
 
 // Opaque per-document roots keep CSS url() and nested script paths relative.
 // Never serve documents, sidecars, hidden files or targets outside this tree.
-export function assetRoots(allowed = () => () => true) {
-  const access = allowed;
+export function assetRoots(access = () => () => true) {
   const roots = new Map(),
     ids = new Map();
   function base(file, html) {
@@ -124,7 +123,7 @@ export function assetRoots(allowed = () => () => true) {
     const root = path.dirname(file);
     roots.set(ids.get(file), {
       root,
-      allowed: resources(file, html, false, allowed()).files,
+      allowed: resources(file, html, false, access()).files,
     });
     return "/asset/" + ids.get(file) + "/";
   }
